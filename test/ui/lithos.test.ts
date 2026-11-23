@@ -189,6 +189,24 @@ describe("LithosDex tab", () => {
       expect(el("log").textContent).toMatch(/Flush the pool's pending fees .* nothing comes back; this needs a wallet/);
     });
 
+    it("a pool that pays less than the quote on screen is refused, and the quote is redrawn from the new pool", async () => {
+      type("ld-amount", "1");
+      const shown = el("ld-quote").textContent;
+      // between the quote and the submit the pool loses half its LIT: the same ERG now buys less than the minimum shown
+      const i = w.world.boxes.findIndex((b) => b.boxId === RECORD.poolBox.boxId);
+      const p = w.world.boxes[i];
+      w.world.boxes[i] = {
+        ...p,
+        assets: [p.assets[0], { ...p.assets[1], amount: BigInt(p.assets[1].amount) / 2n }, p.assets[2]],
+      };
+      const calls = wallet.sign_tx.mock.calls.length;
+      el<HTMLFormElement>("ld-swap").requestSubmit();
+      await settle(150);
+      expect(wallet.sign_tx.mock.calls.length).toBe(calls); // nothing reached the wallet
+      expect(el("log").textContent).toContain("the pool has moved since the quote");
+      expect(el("ld-quote").textContent).not.toBe(shown);
+    });
+
     it("quotes a swap order and hands the wallet the order box", async () => {
       type("ld-amount", "1");
       expect(el("ld-quote").textContent).toMatch(/^the pool would pay [\d.]+ LIT now; the order asks at least/);
@@ -248,7 +266,24 @@ describe("LithosDex tab", () => {
 
     it("quotes a deposit order at the pool's ratio", async () => {
       type("ld-dep-erg", "2");
-      expect(el("ld-dep-quote").textContent).toMatch(/^with [\d.]+ LIT at the pool's ratio: about \d+ shares/);
+      expect(el("ld-dep-quote").textContent).toMatch(
+        /^with [\d.]+ LIT at the pool's ratio: about \d+ shares; the order asks at least \d+\./,
+      );
+    });
+
+    it("a deposit order is refused when the pool would give fewer shares than the minimum on screen", async () => {
+      type("ld-dep-erg", "2");
+      const shown = el("ld-dep-quote").textContent;
+      // the pool's ERG side doubles before the submit: the same ERG needs less LIT, and earns fewer shares
+      const i = w.world.boxes.findIndex((b) => b.boxId === RECORD.poolBox.boxId);
+      const p = w.world.boxes[i];
+      w.world.boxes[i] = { ...p, value: BigInt(p.value) * 2n };
+      const calls = wallet.sign_tx.mock.calls.length;
+      el<HTMLFormElement>("ld-deposit").requestSubmit();
+      await settle(150);
+      expect(wallet.sign_tx.mock.calls.length).toBe(calls);
+      expect(el("log").textContent).toContain("deposit order failed: the pool has moved since the quote");
+      expect(el("ld-dep-quote").textContent).not.toBe(shown);
     });
   });
 });

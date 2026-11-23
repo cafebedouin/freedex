@@ -21,6 +21,7 @@ import {
   type OptionTerms,
   type OptionView,
 } from "../protocols/option/option";
+import { FEE } from "../protocols/machina/orders";
 import { ERG_DECIMALS, ergPerTokenToPrice, formatUnits, parseUnits, priceToErgPerToken } from "../units";
 import { $, dl, err, h, log, option, table, td, tdCode } from "./dom";
 import { listing } from "./listing";
@@ -216,7 +217,7 @@ export function mountOptions(store: Store) {
       });
       for (const { v } of all) if (!store.tokens.has(v.tokenId)) await store.tokenInfo(v.tokenId);
       const mine = all.filter(({ v }) => store.isMine(v.writer) || (!!v.buyer && store.isMine(v.buyer)));
-      const others = all.filter((r) => !mine.includes(r) && !r.v.sold && r.v.expiry > height);
+      const others = all.filter((r) => !mine.includes(r) && canBuy(r.v, height));
       $("options-mine").replaceChildren(
         !store.wallet ? "connect a wallet to see your options" : mine.length ? table(HEADS, mine.map(row)) : "none",
       );
@@ -257,16 +258,19 @@ export function mountOptions(store: Store) {
       if (blocks > RENT_PERIOD)
         throw new Error(`the expiry must be within ${RENT_PERIOD} blocks (${RENT_PERIOD / BLOCKS_PER_DAY} days)`);
       const tokenId = $<HTMLInputElement>("opt-token").value.trim().toLowerCase();
-      await store.tokenInfo(tokenId);
-      const t = readForm(height);
+      if (!/^[0-9a-f]{64}$/.test(tokenId)) throw new Error("token id: 64 hex characters");
+      await store.tokenInfoStrict(tokenId);
+      // the terms are fixed once, at the signer's height, so the expiry in the sentence is the one in the box
+      const h = await store.wallet!.height();
+      const t = readForm(h);
       const dec = store.decimalsOf(t.tokenId);
       const name = store.nameOf(t.tokenId);
-      const s = sizeWrite(t, height);
+      const s = sizeWrite(t, h);
       const what =
         t.side === "call"
-          ? `Write a call: lock ${formatUnits(t.amount, dec)} ${name} and a ${formatUnits(s.rentReserve, ERG_DECIMALS)} ERG rent reserve; the buyer may buy them for ${formatUnits(t.strike * t.amount, ERG_DECIMALS)} ERG until height ${t.expiry}, paying you ${formatUnits(t.premium, ERG_DECIMALS)} ERG now`
-          : `Write a put: lock ${formatUnits(t.strike * t.amount, ERG_DECIMALS)} ERG as collateral; the buyer may sell you ${formatUnits(t.amount, dec)} ${name} for it until height ${t.expiry}, paying you ${formatUnits(t.premium, ERG_DECIMALS)} ERG now`;
-      await send(store, (hh, inputs) => buildWrite({ ...readForm(hh), height: hh, inputs }), what);
+          ? `Write a call: lock ${formatUnits(t.amount, dec)} ${name} and a ${formatUnits(s.rentReserve, ERG_DECIMALS)} ERG rent reserve; the buyer may buy them for ${formatUnits(t.strike * t.amount, ERG_DECIMALS)} ERG until height ${t.expiry}, paying you ${formatUnits(t.premium, ERG_DECIMALS)} ERG now, miner fee ${formatUnits(FEE, ERG_DECIMALS)} ERG`
+          : `Write a put: lock ${formatUnits(t.strike * t.amount, ERG_DECIMALS)} ERG as collateral; the buyer may sell you ${formatUnits(t.amount, dec)} ${name} for it until height ${t.expiry}, paying you ${formatUnits(t.premium, ERG_DECIMALS)} ERG now, miner fee ${formatUnits(FEE, ERG_DECIMALS)} ERG`;
+      await send(store, (hh, inputs) => buildWrite({ ...t, height: hh, inputs }), what);
       reload();
     } catch (e) {
       log(`write failed: ${err(e)}`);

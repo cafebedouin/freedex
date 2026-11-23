@@ -8,6 +8,7 @@ import {
   buildCreateEscrow,
   buildTakeEscrow,
   describeEscrow,
+  escrowFee,
   type EscrowView,
 } from "../protocols/tokenjay/escrow";
 import { FEE } from "../protocols/machina/orders";
@@ -38,13 +39,26 @@ export function mountEscrow(store: Store) {
     const wallet = store.wallet;
     const sale = `${formatUnits(v.amount, store.decimalsOf(v.tokenId))} ${store.nameOf(v.tokenId)}`;
     if (wallet && buyer) {
+      // the contract pays `fee` of the price to the tree in R7. This page's escrows name the seller there; one made
+      // elsewhere can name anyone, at any rate, so the sentence says who gets what
+      const fee = escrowFee(v.price, v.feeRate);
+      let feeTo: string;
+      try {
+        feeTo = ErgoAddress.fromErgoTree(v.feeTree).encode();
+      } catch {
+        feeTo = "a script that is not an address"; // R7 is any bytes: the contract would not accept this take
+      }
+      const pays =
+        feeTo === v.seller
+          ? `Pay ${formatUnits(v.price, ERG_DECIMALS)} ERG to the seller`
+          : `Pay ${formatUnits(v.price, ERG_DECIMALS)} ERG, of which ${formatUnits(v.price - fee, ERG_DECIMALS)} ERG goes to the seller and ${formatUnits(fee, ERG_DECIMALS)} ERG to ${feeTo.slice(0, 8)}… (the fee this escrow names),`;
       const b = document.createElement("button");
       b.textContent = "pay and take";
       b.onclick = () =>
         send(
           store,
           (h, inputs) => buildTakeEscrow({ height: h, inputs, buyer: wallet.changeAddress, escrowBox: box }),
-          `Pay ${formatUnits(v.price, ERG_DECIMALS)} ERG to the seller for ${sale}, miner fee ${formatUnits(FEE, ERG_DECIMALS)} ERG`,
+          `${pays} for ${sale}, miner fee ${formatUnits(FEE, ERG_DECIMALS)} ERG`,
         )
           .then(reload)
           .catch((e) => log(`take failed: ${err(e)}`));
@@ -99,14 +113,14 @@ export function mountEscrow(store: Store) {
     try {
       const buyer = ErgoAddress.fromBase58($<HTMLInputElement>("esc-buyer").value.trim());
       const tokenId = $<HTMLInputElement>("esc-token").value.trim().toLowerCase();
-      const t = await store.tokenInfo(tokenId);
+      const t = await store.tokenInfoStrict(tokenId);
       const amount = parseUnits($<HTMLInputElement>("esc-amount").value, t.decimals);
       const price = parseUnits($<HTMLInputElement>("esc-price").value, ERG_DECIMALS);
       const seller = store.wallet!.changeAddress;
       await send(
         store,
         (height, inputs) => buildCreateEscrow({ height, inputs, seller, buyer, tokenId, amount, price }),
-        `Offer ${formatUnits(amount, t.decimals)} ${t.name || tokenId.slice(0, 10)} to ${buyer.encode().slice(0, 8)}… for ${formatUnits(price, ERG_DECIMALS)} ERG; you can cancel until they pay`,
+        `Offer ${formatUnits(amount, t.decimals)} ${t.name || tokenId.slice(0, 10)} to ${buyer.encode().slice(0, 8)}… for ${formatUnits(price, ERG_DECIMALS)} ERG; you can cancel until they pay, miner fee ${formatUnits(FEE, ERG_DECIMALS)} ERG`,
       );
       reload();
     } catch (e) {

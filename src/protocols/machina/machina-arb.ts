@@ -4,7 +4,7 @@
 import type { Amount, Box, EIP12UnsignedTransaction } from "@fleet-sdk/common";
 import { ErgoAddress, OutputBuilder, TransactionBuilder } from "@fleet-sdk/core";
 import { LimitOrder } from "@nautls/machinafi-sdk";
-import { POOL_TREE, describePool, quote, type PoolView } from "../ergodex/amm.ts";
+import { POOL_TREE, describePool, fitsPool, quote, type PoolView } from "../ergodex/amm.ts";
 import { FEE, asOrderBox, contractOf, describe as describeOrder, type OrderView } from "./orders.ts";
 
 const ceilDiv = (a: bigint, b: bigint) => (a + b - 1n) / b;
@@ -27,9 +27,11 @@ export function sizeOrderTake(pool: PoolView, order: OrderView, fee = FEE): Orde
   if (pool.tokenId !== order.tokenId) throw new Error("the pool's token is not the order's token");
   const intoOrder = order.takerAction === "sell";
   // into an order: leave it at least 0.0001 ERG so its remainder (partial recreation, or the full-fill payout to
-  // the owner) still covers a box's minimum value, which the SDK checks
+  // the owner) still covers a box's minimum value. A page rule: the SDK checks only that the payout fits the
+  // order's ERG, and Fleet checks the box minimum at build (docs/invariants/upkeep.md)
+  if (order.price <= 0n) return undefined;
   const hiCap = intoOrder ? bmin((order.value - 100_000n) / order.price, pool.y - 1n) : order.tokenAmount;
-  if (hiCap < 1n || order.price <= 0n) return undefined;
+  if (hiCap < 1n) return undefined;
   const poolLeg = (t: bigint) =>
     intoOrder ? ceilDiv(t * pool.x * 1000n, pool.feeNum * (pool.y - t)) : quote(pool, "token-to-erg", t);
   const profit = (t: bigint) => (intoOrder ? t * order.price - poolLeg(t) : poolLeg(t) - t * order.price);
@@ -49,7 +51,8 @@ export function sizeOrderTake(pool: PoolView, order: OrderView, fee = FEE): Orde
   }
   if (best === 0n) return undefined;
   const payout = profit(best) - fee;
-  if (payout <= 0n) return undefined;
+  // the pool's input is ERG when the tokens go into the order, tokens when they come out of it
+  if (payout <= 0n || !fitsPool(pool, intoOrder ? poolLeg(best) : best)) return undefined;
   return { t: best, poolErg: poolLeg(best), payout };
 }
 

@@ -80,7 +80,11 @@ own pool by NFT (`upkeep.ts:114-151`).
 
 ## `babelVsPool`, `ordersVsPool` (the finders)
 
-- The deepest ERG pool per token id is chosen from the explorer's listing of up to 500 pools (`upkeep.ts:23-31`);
+- The deepest ERG pool per token id is chosen from the explorer's listing of up to 500 pools (`upkeep.ts:23-31`).
+  Unlike the tabs, the finders do not hold a listed token to the static list's pool: a keyless take pays the
+  visitor only what the chosen pool's own script enforces, so any pool under the pinned tree that makes the take
+  pay is a fair one to use. A take whose input to the pool would overflow the pool script's Long product
+  (`fitsPool`) is not built;
   500 Babel boxes and 200 orders are read (`:51`, `:79`). A box the describer rejects is skipped (`:55-59`,
   `:83-87`); an order whose take throws is skipped (`:93-96`). Candidates are sorted by bounty, largest first.
 - Each finder builds against the pool listing the explorer served, cached for `CACHE_MS` (30 s, `explorer.ts`); a

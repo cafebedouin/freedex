@@ -121,6 +121,7 @@ export interface OpenOrderParams {
 }
 
 export function buildOpenOrder(p: OpenOrderParams): EIP12UnsignedTransaction {
+  if (!Number.isInteger(p.term) || p.term <= 0) throw new Error("the term must be a whole number of blocks, above 0");
   if (p.term >= STORAGE_PERIOD) throw new Error(`the term must be under ${STORAGE_PERIOD} blocks`);
   if (p.repayment < p.principal) throw new Error("the repayment must cover the principal");
   const value = p.collateralErg && p.collateralErg > 0n ? p.collateralErg : SAFE_MIN_BOX_VALUE;

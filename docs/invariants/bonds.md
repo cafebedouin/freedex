@@ -80,7 +80,9 @@ principal` (`:125`). The page adds `name some collateral` when neither ERG nor a
    what the deployed contract allows (it checks the amount against context variable 0, the address the closer
    names), not a page choice the script could refuse.
 6. The maturity is the lend transaction's build height plus the term; a transaction mined later than built
-   matures that much earlier in wall-clock terms. The lender's 0.4% is only "returned" if the lender's wallet is
+   matures that much earlier in wall-clock terms, by at most 8 blocks: the deployed order script refuses a lend
+   whose block is more than 8 past the height its maturity was set from (`test/outside-review.test.ts`, "a lend
+   held back"). The lender's 0.4% is only "returned" if the lender's wallet is
    the one that closes; another front end's fee goes to that front end.
 
 ## `buildRepay` (the borrower settles)

@@ -198,7 +198,7 @@
   </section>
 
   <section id="tab-programs" role="tabpanel" aria-labelledby="tab-btn-programs" hidden>
-    <p class="muted small">A clocked box: a box anyone may act on for you once per interval, one slice at a time, against the token's deepest ErgoDEX pool, with no server and no key but yours. <b>Buy</b> locks ERG and buys a slice of tokens per leg, the tokens to your address (dollar-cost averaging); <b>sell</b> locks tokens and sells a slice per leg, the ERG to your address (a tranche sale). Each leg must deliver at least the pool's own rule for the slice (less your tolerance) and may pay at most the executor fee you set to whoever runs it; a price cap (buy) or floor (sell) makes the program wait while the pool is dearer or cheaper. What the box locks beyond the legs differs by side: a buy program holds no storage-rent reserve, because a rent claim on a box left for four years takes its fee from the ERG budget and leaves a smaller program; a sell program holds one rent fee for its bytes, because a token box that cannot pay rent is consumed whole, tokens included, and gets it back with the last leg. Cancel any time, everything back. The page's own upkeep and the Node runner execute due legs; the page adds no fee.</p>
+    <p class="muted small">A clocked box: a box anyone may act on for you once per interval, one slice at a time, against the token's ErgoDEX pool, with no server and no key but yours. <b>Buy</b> locks ERG and buys a slice of tokens per leg, the tokens to your address (dollar-cost averaging); <b>sell</b> locks tokens and sells a slice per leg, the ERG to your address (a tranche sale). Each leg must deliver at least the pool's own rule for the slice (less your tolerance) and may pay at most the executor fee you set to whoever runs it; a price cap (buy) or floor (sell) makes the program wait while the pool is dearer or cheaper. What the box locks beyond the legs differs by side: a buy program holds no storage-rent reserve, because a rent claim on a box left for four years takes its fee from the ERG budget and leaves a smaller program; a sell program holds one rent fee for its bytes, because a token box that cannot pay rent is consumed whole, tokens included, and gets it back with the last leg. Cancel any time, everything back. The page's own upkeep and the Node runner execute due legs; the page adds no fee.</p>
     <h2>Your programs</h2>
     <div id="programs-mine">connect a wallet</div>
     <h2 style="margin-top:1.25rem">Open programs</h2>
@@ -222,7 +222,7 @@
       <input id="prog-interval" inputmode="numeric" value="720" required />
       <label for="prog-tolerance">Tolerance under the pool's rule (%)</label>
       <input id="prog-tolerance" inputmode="decimal" value="0.5" />
-      <label for="prog-cap" id="prog-cap-label">Price cap (ERG per token, blank for none)</label>
+      <label for="prog-cap" id="prog-cap-label">Price cap (ERG per token, required)</label>
       <input id="prog-cap" inputmode="decimal" />
       <label for="prog-fee">Executor fee per leg (ERG)</label>
       <input id="prog-fee" inputmode="decimal" value="0.0015" required />

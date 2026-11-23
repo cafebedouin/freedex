@@ -47,6 +47,11 @@ describe("programs", () => {
     type("prog-slice", "0.1");
     type("prog-interval", "720");
     await settle();
+    // no program without a bound: the form says why and names the pool's price
+    expect(rows("prog-quote")[""]).toMatch(/^set a price cap \(the pool is at [\d.]+ ERG per token now\)/);
+    expect(el<HTMLButtonElement>("prog-go").disabled).toBe(true);
+    type("prog-cap", "0.06");
+    await settle();
     const q = rows("prog-quote");
     expect(q["legs"]).toBe("3, one every 720 blocks (about 1 day)");
     expect(q["per leg"]).toMatch(/^0.1 ERG into the pool, 0.0015 ERG to whoever runs it$/);
@@ -72,9 +77,13 @@ describe("programs", () => {
     // the sell side's quote: token amounts, a floor, the full rent reserve held
     choose("prog-side", "sell");
     expect(text("prog-amount-label")).toBe("Tokens to sell in all");
-    expect(text("prog-cap-label")).toBe("Price floor (ERG per token, blank for none)");
+    expect(text("prog-cap-label")).toBe("Price floor (ERG per token, required)");
     type("prog-amount", "3");
     type("prog-slice", "1");
+    type("prog-cap", "");
+    await settle();
+    expect(rows("prog-quote")[""]).toMatch(/^set a price floor \(the pool is at [\d.]+ ERG per token now\)/);
+    type("prog-cap", "0.01");
     await settle();
     const qs = rows("prog-quote");
     expect(qs["legs"]).toBe("3, one every 720 blocks (about 1 day)");

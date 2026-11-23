@@ -14,6 +14,7 @@ import {
   type LoanView,
 } from "../protocols/sigmafi/bonds";
 import tokenlist from "../tokenlist.json" with { type: "json" };
+import { FEE } from "../protocols/machina/orders";
 import { ERG_DECIMALS, formatUnits, parseUnits } from "../units";
 import { $, err, h, log, table, td, tdCode, option } from "./dom";
 import { listing } from "./listing";
@@ -211,7 +212,7 @@ export function mountBonds(store: Store) {
       const collAmtText = $<HTMLInputElement>("loan-coll-amount").value.trim();
       const collateralErg = collErgText ? parseUnits(collErgText, ERG_DECIMALS) : 0n;
       const collateralTokens = collTok
-        ? [{ tokenId: collTok, amount: parseUnits(collAmtText, (await store.tokenInfo(collTok)).decimals) }]
+        ? [{ tokenId: collTok, amount: parseUnits(collAmtText, (await store.tokenInfoStrict(collTok)).decimals) }]
         : [];
       if (collateralErg <= 0n && collateralTokens.length === 0) throw new Error("name some collateral");
       const borrower = store.wallet!.changeAddress;
@@ -230,7 +231,7 @@ export function mountBonds(store: Store) {
             collateralErg,
             collateralTokens,
           }),
-        `Request a loan of ${amountText(principalId, principal)}, repaying ${amountText(principalId, repayment)} within ${term} blocks of being funded, with ${collateral} locked as collateral`,
+        `Request a loan of ${amountText(principalId, principal)}, repaying ${amountText(principalId, repayment)} within ${term} blocks of being funded, with ${collateral} locked as collateral, miner fee ${formatUnits(FEE, ERG_DECIMALS)} ERG`,
       );
       reload();
     } catch (e) {

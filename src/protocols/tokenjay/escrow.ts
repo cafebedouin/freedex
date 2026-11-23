@@ -97,6 +97,10 @@ export function buildTakeEscrow(p: TakeEscrowParams): EIP12UnsignedTransaction {
   const e = describeEscrow(p.escrowBox);
   if (p.buyer.encode() !== e.buyer) throw new Error("only the named buyer can take this escrow");
   const fee = escrowFee(e.price, e.feeRate);
+  if (fee >= e.price)
+    throw new Error(
+      "this escrow's fee is its whole price or more: nothing would reach the seller, so the page will not build it",
+    );
   const pay = new OutputBuilder(
     e.price - fee,
     ErgoAddress.fromErgoTree(treeHex(p.escrowBox.additionalRegisters.R4 as string)),

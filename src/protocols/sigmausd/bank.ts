@@ -5,6 +5,7 @@ import type { Amount, Box, EIP12UnsignedTransaction } from "@fleet-sdk/common";
 import { AgeUSDExchangePlugin, SIGMA_USD_PARAMETERS, SigmaUSDBank, type CoinType } from "@fleet-sdk/ageusd-plugin";
 import { ErgoAddress, TransactionBuilder } from "@fleet-sdk/core";
 import type { Explorer } from "../../explorer.ts";
+import { treeOf } from "../../registry.ts";
 
 /**
  * The miner fee on a bank transaction, 0.003 ERG, three times the page's usual 0.001. The bank box is shared and
@@ -34,6 +35,9 @@ export async function loadBank(explorer: Explorer): Promise<SigmaUSDBank> {
     explorer.latestByToken(BANK_NFT),
     explorer.latestByToken(ORACLE_NFT),
   ]);
+  // the NFT finds the box; the pinned tree says it is still the contract the plugin builds against. The oracle is
+  // not pinned the same way: the bank's own script knows it by its NFT alone, and an oracle-pool update moves its tree
+  if (bankBox.ergoTree !== treeOf("sigmausd-bank")) throw new Error("the bank box is not under the pinned bank tree");
   return new SigmaUSDBank(bankBox as never, oracleBox as never);
 }
 

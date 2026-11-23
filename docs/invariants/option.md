@@ -61,8 +61,10 @@ rentReserve = bytes x STORAGE_FEE_FACTOR`, iterated at most four times to a fixe
 
 ## `canBuy`, `canExercise`, `canReclaim` (`option.ts:192-197`)
 
-`canBuy = !sold && height < expiry`; `canExercise = sold && height < expiry && (buyer matches)`; `canReclaim =
-!sold || height >= expiry`. With `HEIGHT = h + 1` these coincide with the script's `open` exactly: at `h = expiry -
+`canBuy = backed && !sold && height < expiry - 1` (one block earlier than the script: a buy mined in block `expiry`
+makes a box first spendable in `expiry + 1`, when `open` is false, so it could never be exercised; case 13);
+`canExercise = sold && height < expiry && (buyer matches)`; `canReclaim =
+!sold || height >= expiry`. With `HEIGHT = h + 1` the exercise and reclaim guards coincide with the script's `open` exactly: at `h = expiry -
 1` the script sees `HEIGHT = expiry`, open; at `h = expiry` it sees `expiry + 1`, closed. The header of
 `option.test.ts` (line 5) says the builders "refuse one block earlier than the script does"; the cases do not show
 that: "4b. exercise at the expiry itself is accepted (the last valid block)" builds unforced at `h = expiry - 1`

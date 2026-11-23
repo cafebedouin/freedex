@@ -2,6 +2,71 @@
 
 Every entry is a push to `main` (one Pages run each); the commit is named. Dates are the commit dates.
 
+## Unreleased: outside review of 2026-11-23
+
+A blind outside review of the whole repository (two calls, each claim then checked against the code) and what was
+changed for it; cases in `test/outside-review.test.ts`.
+
+- Pool tab: a deposit typed on the token side takes the tokens typed. The builders derived the token side again from
+  the rounded-up ERG (or X) side, which rounds up a second time: with reserves of 1,000,000 X and 5,000,000 Y, 6 Y
+  typed became 10 Y in the transaction while the sentence said 6.
+- Options: a box under either tree that does not hold what its terms name (a put with less ERG than strike x amount,
+  a call with fewer tokens than its amount; neither script checks it) is not listed as an offer, and a buy or
+  exercise of it is refused. The writer's reclaim is not. The write sentence's expiry is now the one in the box (the
+  terms are fixed once, at the signer's height).
+- Swap tab: slippage of 100% or more (a zero or negative minimum, so the guard could not fire) or not a number is
+  refused in the quote. The bank comparison counts this page's miner fee on the pool's side.
+- Escrow: a take of an escrow whose fee does not go to the seller says how much goes where.
+- Token decimals: the static list's figures come first and are never replaced; an explorer figure outside 0 to 19
+  is refused (token lookup) or not remembered (pool listing); a failed lookup is no longer remembered as 0, and the
+  forms that scale a typed amount, the order fill included, refuse without the figure. LIT's decimals are the pinned
+  constant.
+- LithosDex: an order's minimum is never below the one the form showed for the same entries (the pool is re-read at
+  submit; if it moved against the visitor the form shows the new figures and asks again); the flush sentence names
+  the fees the transaction moves; slippage above 100% is refused.
+- Upkeep: no wallet prompt for an expired option, or a token-collateral bond outside the static list, in a box
+  holding less ERG than the miner fee (anyone can make such a box naming the visitor).
+- Refused: a loan term that is not a whole number of blocks above zero; a clocked box with no slice; a typed explorer
+  that is more than `https://host[:port]`; a pool whose fee numerator is not 1 to 1000. A pool listed by template that its describer refuses is dropped at load
+  instead of breaking the tab or the upkeep round.
+- From the second round (the fixes re-read, with a planted defect as a control, which was found): an escrow whose
+  fee register is not a script no longer takes the Escrow tab down, and a take whose fee is the whole price is
+  refused in words; a redemption that returns none of one token no longer names it as an asset of zero; the keyless
+  order sizing checks the price before dividing by it; a Babel bid that cannot be sized is skipped, not the job; the
+  LithosDex pool describer checks the provision token, and a resize to zero is refused before the quote; an option
+  expiry past what a number holds exactly is refused; the Swap tab's "other token" waits for the token's decimals.
+- From two further outside seats on the public commit: an option is offered for sale only while a block is left
+  after the buy to exercise in (a buy mined in the option's last open block made a box that could never be
+  exercised; the script accepts that buy, the page no longer builds it); a call whose value plus strike x amount
+  passes a Long is not an option; the Programs form says what a blank cap or floor leaves open; the bank box is
+  checked against its pinned tree. A test pins what the deployed SigmaFi order script does with a lend
+  held back: refused once its block is more than 8 past the build height.
+- A listed token trades through the pool the static list names (`poolNft`) and no other, in Swap, Pool and a new
+  program (`store.poolFor`). Before, the deepest pool the explorer listed was used, and anyone can make a deeper
+  look-alike pool at any ratio. A token off the list still gets the deepest pool, and the page says so.
+- Programs: a new program must carry a price cap (buy) or floor (sell). A leg is judged against the pool's reserves
+  when it runs and anyone may run it, so with no bound whoever moves the pool first sets the price. The form names
+  the pool's current price in the refusal. A program is at most 525,600 legs.
+- Keyless legs and takes (`buildLeg`, `sizeBabelTake`, `sizeOrderTake`) are not built when the input to the pool
+  times its fee numerator passes a Long, which the pool script cannot evaluate. A clocked box's leg count and due
+  height past 2^53 are held at the largest exact integer instead of rounded, and the due test compares in BigInt.
+- LithosDex: a deposit order is refused when the pool holds one provision token, the same bound as the direct
+  deposit (the pool box always keeps one).
+- UI tests for the paths changed above: the slippage refusal, the escrow take sentence, the LithosDex quote that
+  moved, the look-alike pool.
+- From a last check of the changes above (again with a planted defect as a control, which was found): a pool
+  listing's decimals that are no figure reach the store as none (they were turned into 0 on the way and then
+  remembered as 0); a LithosDex deposit order is refused when the pool would give fewer shares than the minimum the
+  form showed, which the form now shows; an option in its last open block is no longer listed as an open offer;
+  the "not on the static list" line is logged only for a token that is not on it; `signing.md` and the option
+  test's header say the buy stops a block before the expiry.
+- The logged transaction link for the default backend points at `explorer.ergoplatform.com` (the old address
+  answered 404). The create sentences (limit order, loan request, escrow, option, program) name the miner fee.
+- Text: the call box's rent figure (0.71 ERG for 569 bytes), the escrow's cost to the seller, who may keep a
+  program's tolerance, `clock.md`'s last-leg condition, and the Content-Security-Policy being a `meta` element.
+- `test/properties/clock.test.ts`: the sell-side property compared a figure with itself; it now also checks that the pool's
+  reserves moved by the slice and by the rule read before the trade.
+
 ## Unreleased: LithosDex (experimental), Machina's version-2 orders, ergo-lib-wasm 0.29
 
 - ergo-lib-wasm 0.29.0 from sigma-rust `688511df` for both bindings, vendored in

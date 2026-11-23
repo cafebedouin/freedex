@@ -1,9 +1,10 @@
 // The option as a timed escrow against its compiled trees on the mock chain: the preregistered cases of
 // skunks/option/CHARTER.md for the call (Call.es), then the same mirrored for the put (Put.es).
 // The mock chain evaluates at HEIGHT = chain.height + 1, as a node checks the next block, so "at the expiry" means
-// chain.height = expiry - 1, and "at expiry + 1" means chain.height = expiry. The builders refuse one block earlier
-// than the script does (a buy or exercise while height < expiry; a reclaim once height >= expiry), so the cases at
-// the edges force the transaction past the builder's own guard.
+// chain.height = expiry - 1, and "at expiry + 1" means chain.height = expiry. The builders' guards are in wallet
+// heights. Exercise and reclaim coincide with the script's (an exercise while height < expiry; a reclaim once
+// height >= expiry); the buy stops a block earlier on purpose (case 13: a buy mined in the last block could never
+// be exercised). The cases past the edges force the transaction past the builder's own guard.
 import { BLOCKCHAIN_PARAMETERS, MockChain, mockBlockchainStateContext } from "@fleet-sdk/mock-chain";
 import { afterEach, describe, expect, it } from "vitest";
 import { ErgoTree } from "@fleet-sdk/core";
@@ -446,12 +447,23 @@ function suite(side: OptionSide) {
       expect(options.utxos.length).toBe(2);
     });
 
-    it("13. (added) a buy at the expiry is accepted; at expiry + 1 the builder refuses and, forced, so does the script", () => {
-      const { expiry } = write();
-      chain.jumpTo(expiry - 1); // HEIGHT = expiry: the last block a buy lands in
+    it("13. (added) a buy one block before the last is offered and can still be exercised; a buy in the last block the script accepts, the builder refuses, and nothing can exercise it; at expiry + 1 the builder refuses and, forced, so does the script", () => {
+      const first = write();
+      chain.jumpTo(first.expiry - 2); // HEIGHT = expiry - 1: the last block a buy is offered for
       expect(canBuy(describeOption(box()), chain.height)).toBe(true);
       expect(chain.execute(buy(), { signers: [buyer] })).toBe(true);
+      expect(chain.height).toBe(first.expiry - 1); // HEIGHT = expiry: the exercise still lands
+      expect(chain.execute(exercise(), { signers: [buyer] })).toBe(true);
+      chain.reset({ clearParties: true });
+      const { expiry } = write();
+      chain.jumpTo(expiry - 1); // HEIGHT = expiry: the script's last open block
+      expect(canBuy(describeOption(box()), chain.height)).toBe(false);
+      expect(() => buy()).toThrow(/too soon to buy/);
+      expect(chain.execute(buy(buyer, expiry - 2), { signers: [buyer] })).toBe(true); // the script takes it
       expect(describeOption(box()).sold).toBe(true);
+      expect(chain.height).toBe(expiry); // and the next block is past the expiry: the premium bought nothing
+      expect(canExercise(describeOption(box()), chain.height)).toBe(false);
+      expect(chain.execute(exercise(buyer, expiry - 2), { signers: [buyer], throw: false })).toBe(false);
       chain.reset({ clearParties: true });
       const w = write();
       chain.jumpTo(w.expiry); // HEIGHT = expiry + 1

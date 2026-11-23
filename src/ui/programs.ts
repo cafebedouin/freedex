@@ -1,5 +1,5 @@
 // The Programs tab: clocked boxes of both sides (contracts/Clock.es buys, contracts/ClockSell.es sells). Create a
-// program (buy: an ERG budget bought in slices, one per interval, from the token's deepest ERG pool; sell: a token
+// program (buy: an ERG budget bought in slices, one per interval, from the token's ERG pool; sell: a token
 // amount sold in slices into it; anyone may run a leg for the fee the owner sets), list the visitor's own programs
 // with their next due height and legs left, cancel one; and every open program on either contract, read-only,
 // which is what the upkeep runner sees.
@@ -23,15 +23,18 @@ import {
   type ClockSide,
   type ClockView,
 } from "../protocols/clock/clock";
+import { describePool } from "../protocols/ergodex/amm";
 import { FEE } from "../protocols/machina/orders";
 import { ERG_DECIMALS, formatUnits, parseUnits } from "../units";
 import { $, dl, err, log, option, table, td, tdCode } from "./dom";
 import { listing } from "./listing";
-import { OTHER, type Store } from "./store";
+import { OTHER, UNPINNED, type Store } from "./store";
 import { send } from "./wallet";
 
 type Row = { box: Box<bigint>; v: ClockView };
 type Form = { side: "buy"; program: ClockProgram } | { side: "sell"; program: ClockSellProgram };
+/** More legs than any schedule runs (a leg a block for two years); the count is a number from here on. */
+const MAX_LEGS = 525_600n;
 const GENERATOR = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
 
 export function mountPrograms(store: Store) {
@@ -62,8 +65,8 @@ export function mountPrograms(store: Store) {
     $("prog-amount-label").textContent = buy ? "ERG to spend in all" : "Tokens to sell in all";
     $("prog-slice-label").textContent = buy ? "ERG per leg (slice)" : "Tokens per leg (slice)";
     $("prog-cap-label").textContent = buy
-      ? "Price cap (ERG per token, blank for none)"
-      : "Price floor (ERG per token, blank for none)";
+      ? "Price cap (ERG per token, required)"
+      : "Price floor (ERG per token, required)";
   }
 
   /** ERG per whole token to nanoERG per smallest unit: an integer, or the bound cannot be expressed. */
@@ -78,10 +81,23 @@ export function mountPrograms(store: Store) {
     return perWhole / unit;
   }
 
+  /**
+   * A leg is judged against the pool's reserves as they stand when it runs, and anyone may run it: whoever moves
+   * the pool first (cheap on a shallow one) can run the leg at that price. Only the cap or floor bounds it, so the
+   * form does not create a program without one. (The contract reads a bound of 0 as none; the form never writes 0.)
+   */
+  function requireBound(price: bigint, bound: "cap" | "floor", pool: { x: bigint; y: bigint }, decimals: number) {
+    if (price > 0n) return;
+    const now = formatUnits((pool.x * 10n ** BigInt(decimals)) / pool.y, ERG_DECIMALS);
+    throw new Error(
+      `set a price ${bound} (the pool is at ${now} ERG per token now): without one each leg accepts whatever the pool's price is at that moment, and someone who moves the pool first can run the leg at a far ${bound === "cap" ? "dearer" : "cheaper"} price`,
+    );
+  }
+
   /** What the form would create, or the reason it cannot. */
   function readForm(): Form {
     const tokenId = $<HTMLInputElement>("prog-token").value.trim().toLowerCase();
-    const pool = store.deepestPool(tokenId);
+    const pool = store.poolFor(tokenId);
     if (!pool) throw new Error("no ErgoDEX ERG pool for that token");
     const interval = Number($<HTMLInputElement>("prog-interval").value);
     const tolText = $<HTMLInputElement>("prog-tolerance").value.trim();
@@ -104,11 +120,15 @@ export function mountPrograms(store: Store) {
       if (slice <= 0n) throw new Error("slice must be positive");
       if (amount < slice || amount % slice !== 0n) throw new Error("the amount must be a whole number of slices");
       const maxPrice = unitPrice(bound, decimals, "cap");
+      requireBound(maxPrice, "cap", describePool(pool.box), decimals);
+      if (amount / slice > MAX_LEGS) throw new Error(`a program runs at most ${MAX_LEGS} legs`);
       return { side: "buy", program: { ...common, slice, maxPrice, legs: Number(amount / slice) } };
     }
     const tokens = parseUnits($<HTMLInputElement>("prog-amount").value || "0", decimals);
     const slice = parseUnits($<HTMLInputElement>("prog-slice").value || "0", decimals);
+    if (slice > 0n && tokens / slice > MAX_LEGS) throw new Error(`a program runs at most ${MAX_LEGS} legs`);
     const minPrice = unitPrice(bound, decimals, "floor");
+    requireBound(minPrice, "floor", describePool(pool.box), decimals);
     return { side: "sell", program: { ...common, tokens, slice, minPrice } };
   }
 
@@ -118,6 +138,9 @@ export function mountPrograms(store: Store) {
     try {
       const f = readForm();
       const fee = formatUnits(f.program.executorFee, ERG_DECIMALS);
+      const unpinned: [string, string][] = store.poolIsPinned(f.program.tokenId)
+        ? []
+        : [["pool", UNPINNED(store.nameOf(f.program.tokenId))]];
       if (f.side === "buy") {
         const p = f.program;
         const s = sizeProgram(p);
@@ -134,6 +157,7 @@ export function mountPrograms(store: Store) {
             `none held: the box is ERG, so a storage-rent claim on a box left ${RENT_PERIOD / BLOCKS_PER_DAY} days would take its fee (${formatUnits(s.rentFeeWouldBe, ERG_DECIMALS)} ERG for ${s.bytes} bytes) from the budget and leave a smaller program; a program that runs on schedule never pays it`,
           ],
           ["locked now", `${formatUnits(s.value, ERG_DECIMALS)} ERG plus the miner fee`],
+          ...unpinned,
         ]);
       } else {
         const p = f.program;
@@ -160,6 +184,7 @@ export function mountPrograms(store: Store) {
             "locked now",
             `${formatUnits(p.tokens, dec)} ${name} and ${formatUnits(s.value, ERG_DECIMALS)} ERG (the fees, the reserve and the box minimum) plus the miner fee`,
           ],
+          ...unpinned,
         ]);
       }
       go.disabled = !store.wallet;
@@ -276,8 +301,8 @@ export function mountPrograms(store: Store) {
       const dec = store.decimalsOf(f.program.tokenId);
       const what =
         f.side === "buy"
-          ? `Start a buy program: ${legs} legs of ${formatUnits(f.program.slice, ERG_DECIMALS)} ERG into the ${name} pool, one every ${describeInterval(f.program.interval)}, ${formatUnits(sizeProgram(f.program).value, ERG_DECIMALS)} ERG locked, ${formatUnits(f.program.executorFee, ERG_DECIMALS)} ERG per leg to whoever runs it`
-          : `Start a sell program: ${legs} legs of ${formatUnits(f.program.slice, dec)} ${name} into its pool, one every ${describeInterval(f.program.interval)}, ${formatUnits(f.program.tokens, dec)} ${name} and ${formatUnits(sizeProgramSell(f.program).value, ERG_DECIMALS)} ERG locked, ${formatUnits(f.program.executorFee, ERG_DECIMALS)} ERG per leg to whoever runs it`;
+          ? `Start a buy program: ${legs} legs of ${formatUnits(f.program.slice, ERG_DECIMALS)} ERG into the ${name} pool, one every ${describeInterval(f.program.interval)}, ${formatUnits(sizeProgram(f.program).value, ERG_DECIMALS)} ERG locked, ${formatUnits(f.program.executorFee, ERG_DECIMALS)} ERG per leg to whoever runs it, miner fee ${formatUnits(FEE, ERG_DECIMALS)} ERG`
+          : `Start a sell program: ${legs} legs of ${formatUnits(f.program.slice, dec)} ${name} into its pool, one every ${describeInterval(f.program.interval)}, ${formatUnits(f.program.tokens, dec)} ${name} and ${formatUnits(sizeProgramSell(f.program).value, ERG_DECIMALS)} ERG locked, ${formatUnits(f.program.executorFee, ERG_DECIMALS)} ERG per leg to whoever runs it, miner fee ${formatUnits(FEE, ERG_DECIMALS)} ERG`;
       await send(
         store,
         (height, inputs) =>

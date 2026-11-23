@@ -23,7 +23,12 @@ import { FEE, describe as describeOrder } from "./protocols/machina/orders.ts";
 async function deepestPools(explorer: Explorer): Promise<Map<string, Box<bigint>>> {
   const deepest = new Map<string, Box<bigint>>();
   for (const p of await explorer.pools(500)) {
-    const v = describePool(p.box);
+    let v: ReturnType<typeof describePool>;
+    try {
+      v = describePool(p.box);
+    } catch {
+      continue; // listed by template, but not a pool this page reads: one such box does not stop the round
+    }
     const cur = deepest.get(v.tokenId);
     if (!cur || BigInt(cur.value) < v.x) deepest.set(v.tokenId, p.box);
   }
@@ -59,7 +64,12 @@ export const babelVsPool: UpkeepJob = {
       }
       const poolBox = deepest.get(b.tokenId);
       if (!poolBox) continue;
-      const built = buildBabelTake({ height, poolBox, babelBox, payTo });
+      let built: ReturnType<typeof buildBabelTake>;
+      try {
+        built = buildBabelTake({ height, poolBox, babelBox, payTo });
+      } catch {
+        continue;
+      }
       if (!built) continue;
       out.push({
         job: this.name,
@@ -206,6 +216,9 @@ export async function expiredOptionsFor(
       continue;
     }
     if (!addresses.includes(v.writer) || height < v.expiry) continue;
+    // anyone can make a box under either tree that names the visitor as its writer: one that returns less ERG
+    // than the reclaim's miner fee is not asked about (the Options tab still lists it)
+    if (BigInt(box.value) < FEE) continue;
     out.push({ box, v });
   }
   return out;

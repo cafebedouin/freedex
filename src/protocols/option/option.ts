@@ -61,6 +61,12 @@ export interface OptionView {
   /** nanoERG in the box: a call's rent reserve, a put's collateral */
   value: bigint;
   creationHeight: number;
+  /**
+   * Whether the box holds what its terms name: a call at least `amount` of the token, a put at least strike x
+   * amount in ERG. Neither script checks it (anyone can make a box under the tree with any registers), so a buy or
+   * an exercise of a box that is not backed is refused here; the writer's reclaim is not.
+   */
+  backed: boolean;
 }
 
 const hexOf = (bytes: Uint8Array) => bytes.reduce((s, b) => s + b.toString(16).padStart(2, "0"), "");
@@ -80,6 +86,14 @@ export function describeOption(box: Box<Amount>): OptionView {
   const [amount, strike, expiry, premium] = terms;
   const tokenId = hexOf(SConstant.from<Uint8Array>(r.R5).data);
   if (side === "call" && box.assets[0]?.tokenId !== tokenId) throw new Error("call box does not hold its token first");
+  // the expiry is compared as a number everywhere: one past what a number holds exactly is refused, not rounded
+  if (expiry < 0n || expiry > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("option box expiry is not a height");
+  if (amount <= 0n || strike <= 0n || premium < 0n || strike > LONG_MAX / amount)
+    throw new Error("option box terms are not positive amounts that fit a Long");
+  // a call's exercise pays SELF.value + strike x amount in a Long: past it the script fails, and nothing can exercise
+  if (side === "call" && BigInt(box.value) + strike * amount > LONG_MAX)
+    throw new Error("call box value plus strike x amount does not fit a Long");
+  const backed = side === "call" ? BigInt(box.assets[0].amount) >= amount : BigInt(box.value) >= strike * amount;
   return {
     side,
     boxId: box.boxId,
@@ -94,8 +108,14 @@ export function describeOption(box: Box<Amount>): OptionView {
     premium,
     value: BigInt(box.value),
     creationHeight: box.creationHeight,
+    backed,
   };
 }
+
+const NOT_BACKED = (v: OptionView) =>
+  v.side === "call"
+    ? "this call box holds fewer tokens than its terms name: it could never be exercised"
+    : "this put box holds less ERG than strike x amount: an exercise would pay less than its terms name";
 
 export interface OptionTerms {
   side: OptionSide;
@@ -188,11 +208,16 @@ export function buildWrite(p: WriteParams): EIP12UnsignedTransaction {
     .toEIP12Object();
 }
 
-/** Whether a buy can be built now: unsold, and the next block still at or before the expiry. */
-export const canBuy = (v: OptionView, height: number) => !v.sold && height < v.expiry;
+/**
+ * Whether a buy can be built now: backed, unsold, and a block left after it to exercise in. A buy built at
+ * `expiry - 1` is mined in block `expiry`, the last open one; the box it makes is first spendable in the block
+ * after, when the script's `open` is false, so the premium would buy a right that can never be used. The script
+ * accepts that buy; the page does not offer it.
+ */
+export const canBuy = (v: OptionView, height: number) => v.backed && !v.sold && height < v.expiry - 1;
 /** Whether the named buyer can exercise now. */
 export const canExercise = (v: OptionView, height: number, buyer?: string) =>
-  v.sold && height < v.expiry && (buyer === undefined || v.buyer === buyer);
+  v.backed && v.sold && height < v.expiry && (buyer === undefined || v.buyer === buyer);
 /** Whether the writer can take the box back now: unsold, or the next block past the expiry. */
 export const canReclaim = (v: OptionView, height: number) => !v.sold || height >= v.expiry;
 
@@ -209,7 +234,10 @@ export interface BuyParams {
 export function buildBuy(p: BuyParams): EIP12UnsignedTransaction {
   const v = describeOption(p.optionBox);
   if (v.sold) throw new Error("this option is already sold");
+  if (!v.backed) throw new Error(NOT_BACKED(v));
   if (p.height >= v.expiry) throw new Error("this option has expired or expires in the next block");
+  if (p.height >= v.expiry - 1)
+    throw new Error("this option expires too soon to buy: mined in its last block, it could never be exercised");
   const r = p.optionBox.additionalRegisters;
   const pay = new OutputBuilder(v.premium, ErgoAddress.fromBase58(v.writer)).setAdditionalRegisters(bound(v.boxId));
   const next = new OutputBuilder(v.value, p.optionBox.ergoTree).setAdditionalRegisters({
@@ -247,6 +275,7 @@ export function buildExercise(p: ExerciseParams): EIP12UnsignedTransaction {
   const v = describeOption(p.optionBox);
   if (!v.sold) throw new Error("this option is unsold");
   if (p.buyer.encode() !== v.buyer) throw new Error("only the named buyer can exercise");
+  if (!v.backed) throw new Error(NOT_BACKED(v));
   if (p.height >= v.expiry) throw new Error("this option has expired or expires in the next block");
   const writer = ErgoAddress.fromBase58(v.writer);
   let pay: OutputBuilder, get: OutputBuilder;

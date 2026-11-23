@@ -6,7 +6,6 @@
 import type { Box } from "@fleet-sdk/common";
 import {
   DEFAULT_EXECUTOR_FEE,
-  LIT,
   ORDER_KINDS,
   POOL_NFT,
   PROVISION_GUARD_TREE,
@@ -63,7 +62,8 @@ export function mountLithos(store: Store) {
   const state = listing(store, $("lithos-pool-state"), () => void load());
   let pool: { box: Box<bigint>; v: PoolView } | undefined;
   let vault: { box: Box<bigint>; v: VaultView } | undefined;
-  let litDecimals = LIT_DECIMALS;
+  // LIT's decimals are the pinned constant, never the explorer's figure: a wrong one would scale every amount
+  const litDecimals = LIT_DECIMALS;
   const erg = (x: bigint) => `${formatUnits(x, ERG_DECIMALS, 6)} ERG`;
   const lit = (x: bigint) => `${formatUnits(x, litDecimals, 4)} LIT`;
   // re-read a few seconds after a submission; a panel no longer in the document (a test's page booted afresh) is left be
@@ -102,15 +102,15 @@ export function mountLithos(store: Store) {
     if (!wallet) return void (host.textContent = "connect a wallet to flush the pending fees to the vault");
     const b = document.createElement("button");
     b.textContent = "flush the pending fees to the vault";
-    const p = pool;
     b.onclick = async () => {
       try {
         const poolBox = await store.explorer.latestByToken(POOL_NFT);
         const vaultBox = await store.explorer.latestByToken(VAULT_NFT);
+        const now = describePool(poolBox); // the fees the transaction moves, not the listing's
         await send(
           store,
           (h, inputs) => buildFlush({ height: h, inputs, owner: wallet.changeAddress, poolBox, vaultBox }),
-          `Flush the pool's pending fees (${erg(p.v.pendingX)}, ${lit(p.v.pendingY)}) to the vault, where providers can claim them: you pay the miner fee ${erg(FEE)} and nothing comes back; this ${V3_NOTE}`,
+          `Flush the pool's pending fees (${erg(now.pendingX)}, ${lit(now.pendingY)}) to the vault, where providers can claim them: you pay the miner fee ${erg(FEE)} and nothing comes back; this ${V3_NOTE}`,
         );
         reload();
       } catch (e) {
@@ -199,6 +199,7 @@ export function mountLithos(store: Store) {
       b.onclick = async () => {
         try {
           const newShares = BigInt(size.value.trim());
+          if (newShares <= 0n) throw new Error("a provision's size is at least one share; redeem it to close it");
           const poolBox = await store.explorer.latestByToken(POOL_NFT);
           const vaultBox = await store.explorer.latestByToken(VAULT_NFT);
           const q = resizeQuote(describePool(poolBox), pv, newShares);
@@ -296,7 +297,6 @@ export function mountLithos(store: Store) {
       } catch {
         vault = undefined;
       }
-      litDecimals = (await store.tokenInfo(LIT)).decimals || LIT_DECIMALS;
       renderPool();
       quote();
       await loadMine();
@@ -309,21 +309,39 @@ export function mountLithos(store: Store) {
 
   const amountOf = (direction: string) =>
     parseUnits($<HTMLInputElement>("ld-amount").value, direction === "erg-to-lit" ? ERG_DECIMALS : litDecimals);
-  const bpsOf = (id = "ld-slippage") => parseUnits($<HTMLInputElement>(id).value || "0", 2);
+  const bpsOf = (id = "ld-slippage") => {
+    const bps = parseUnits($<HTMLInputElement>(id).value || "0", 2);
+    if (bps >= 10_000n) throw new Error("slippage is a percentage from 0 to under 100");
+    return bps;
+  };
+  /** The minimum the swap quote last showed, and the LIT the deposit quote last showed, with what they were for. */
+  let shownSwap: { direction: string; amountIn: bigint; bps: bigint; min: bigint } | undefined;
+  let shownDeposit: { x: bigint; y: bigint; bps: bigint; minShares: bigint } | undefined;
+  const moved = (fresh: Box<bigint>) => {
+    pool = { box: fresh, v: describePool(fresh) };
+    renderPool();
+    quote();
+    depositQuote();
+    return new Error("the pool has moved since the quote: read the new figures above and submit again");
+  };
 
   function quote() {
     const out = $("ld-quote");
+    shownSwap = undefined;
     if (!pool) return void (out.textContent = "");
     try {
       const direction = $<HTMLSelectElement>("ld-direction").value;
       const amountIn = amountOf(direction);
+      const bps = bpsOf();
       const q = quoteSwap(pool.v, direction === "erg-to-lit", amountIn);
       if (direction === "erg-to-lit") {
-        const min = q - (q * bpsOf()) / 10_000n;
+        const min = q - (q * bps) / 10_000n;
+        shownSwap = { direction, amountIn, bps, min };
         out.textContent = `the pool would pay ${lit(q)} now; the order asks at least ${lit(min)}. Locked: ${erg(amountIn + DEFAULT_EXECUTOR_FEE + RETURNED)} (the ERG sold, the executor fee ${erg(DEFAULT_EXECUTOR_FEE)}, ${erg(RETURNED)} returned with the fill)`;
       } else {
         const net = q - DEFAULT_EXECUTOR_FEE;
-        const min = net - (net * bpsOf()) / 10_000n;
+        const min = net - (net * bps) / 10_000n;
+        shownSwap = { direction, amountIn, bps, min };
         out.textContent = `the pool would pay ${erg(q)} now, ${erg(net)} after the executor fee; the order asks at least ${erg(min)}. Locked: ${lit(amountIn)} and ${erg(RETURNED)}`;
       }
     } catch {
@@ -342,7 +360,12 @@ export function mountLithos(store: Store) {
       const fresh = await store.explorer.latestByToken(POOL_NFT);
       const q = quoteSwap(describePool(fresh), direction === "erg-to-lit", amountIn);
       const net = direction === "erg-to-lit" ? q : q - DEFAULT_EXECUTOR_FEE;
-      const minOut = net - (net * bpsOf()) / 10_000n;
+      const bps = bpsOf();
+      const minOut = net - (net * bps) / 10_000n;
+      // the order's minimum is never below the one the form showed for the same entries
+      const s = shownSwap;
+      if (s && s.direction === direction && s.amountIn === amountIn && s.bps === bps && minOut < s.min)
+        throw moved(fresh);
       if (minOut <= 0n) throw new Error("too small: the minimum would be nothing after the executor fee");
       const owner = store.wallet!.changeAddress;
       const what =
@@ -364,17 +387,21 @@ export function mountLithos(store: Store) {
 
   function depositQuote() {
     const out = $("ld-dep-quote");
+    shownDeposit = undefined;
     if (!pool) return void (out.textContent = "");
     try {
       const x = parseUnits($<HTMLInputElement>("ld-dep-erg").value, ERG_DECIMALS);
       const y = (x * pool.v.reservesY + pool.v.reservesX - 1n) / pool.v.reservesX;
       const shares = depositShares(pool.v, x, y);
-      out.textContent = `with ${lit(y)} at the pool's ratio: about ${shares} shares. Locked: ${erg(x + PROVISION_MIN + DEFAULT_EXECUTOR_FEE + RETURNED)} (of which ${erg(PROVISION_MIN)} becomes the provision box, returned on redemption) and the LIT`;
+      const bps = bpsOf("ld-dep-slippage");
+      const minShares = shares - (shares * bps) / 10_000n;
+      shownDeposit = { x, y, bps, minShares };
+      out.textContent = `with ${lit(y)} at the pool's ratio: about ${shares} shares; the order asks at least ${minShares}. Locked: ${erg(x + PROVISION_MIN + DEFAULT_EXECUTOR_FEE + RETURNED)} (of which ${erg(PROVISION_MIN)} becomes the provision box, returned on redemption) and the LIT`;
     } catch {
       out.textContent = "";
     }
   }
-  $("ld-dep-erg").addEventListener("input", depositQuote);
+  for (const id of ["ld-dep-erg", "ld-dep-slippage"]) $(id).addEventListener("input", depositQuote);
 
   $<HTMLFormElement>("ld-deposit").onsubmit = async (ev) => {
     ev.preventDefault();
@@ -384,7 +411,11 @@ export function mountLithos(store: Store) {
       const amountX = parseUnits($<HTMLInputElement>("ld-dep-erg").value, ERG_DECIMALS);
       const amountY = (amountX * p.reservesY + p.reservesX - 1n) / p.reservesX;
       const shares = depositShares(p, amountX, amountY);
-      const minShares = shares - (shares * bpsOf("ld-dep-slippage")) / 10_000n;
+      const bps = bpsOf("ld-dep-slippage");
+      const minShares = shares - (shares * bps) / 10_000n;
+      // for the same entries the order never asks more LIT than the form showed, nor accepts fewer shares
+      const s = shownDeposit;
+      if (s && s.x === amountX && (amountY > s.y || (s.bps === bps && minShares < s.minShares))) throw moved(fresh);
       const owner = store.wallet!.changeAddress;
       await send(
         store,

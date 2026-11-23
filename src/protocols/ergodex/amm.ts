@@ -31,6 +31,12 @@ export interface PoolView {
   feeNum: bigint;
 }
 
+/** R4, the fee numerator over 1000: anyone can make a box under the tree with any R4, and 0 divides by zero. */
+function feeNumOf(n: bigint): bigint {
+  if (n <= 0n || n > 1000n) throw new Error("pool box's fee numerator is not between 1 and 1000");
+  return n;
+}
+
 export function describePool(box: Box<Amount>): PoolView {
   if (box.ergoTree !== POOL_TREE) throw new Error("not an N2T pool box");
   if (box.assets.length !== 3) throw new Error("pool box must hold NFT, LP token and the token");
@@ -44,7 +50,7 @@ export function describePool(box: Box<Amount>): PoolView {
     tokenId: box.assets[2].tokenId,
     x: BigInt(box.value),
     y: BigInt(box.assets[2].amount),
-    feeNum: BigInt(SConstant.from<number>(r4).data),
+    feeNum: feeNumOf(BigInt(SConstant.from<number>(r4).data)),
   };
 }
 
@@ -84,6 +90,9 @@ export interface SwapParams {
 
 /** The largest Long: Pool.sc computes `deltaReservesX * feeNum0` in Long before widening, so an input past this over feeNum overflows the script. */
 export const LONG_MAX = 9_223_372_036_854_775_807n;
+
+/** Whether the pool script can evaluate an input of this size (see LONG_MAX); every builder that trades with a pool asks. */
+export const fitsPool = (pool: { feeNum: bigint }, amountIn: bigint) => amountIn * pool.feeNum <= LONG_MAX;
 
 export function buildSwap(p: SwapParams): EIP12UnsignedTransaction {
   const pool = describePool(p.poolBox);
@@ -160,11 +169,19 @@ export interface DepositParams {
   user: ErgoAddress;
   poolBox: Box<Amount>;
   ergIn: bigint;
+  /**
+   * The token side, when the visitor typed it (`depositQuoteFromTokens`): the deposit takes exactly this many, never
+   * the amount derived again from `ergIn`, which rounds up a second time and can ask for more than was shown.
+   */
+  tokenIn?: bigint;
 }
 
 export function buildDeposit(p: DepositParams): EIP12UnsignedTransaction {
   const pool = describePool(p.poolBox);
-  const { tokenIn, lpOut } = depositQuote(pool, p.ergIn);
+  const derived = depositQuote(pool, p.ergIn);
+  const tokenIn = p.tokenIn ?? derived.tokenIn;
+  const supply = lpSupply(pool);
+  const lpOut = min((p.ergIn * supply) / pool.x, (tokenIn * supply) / pool.y);
   if (lpOut <= 0n) throw new Error("the deposit is too small to earn any LP token");
   const successor = new OutputBuilder(pool.x + p.ergIn, POOL_TREE)
     .addTokens([
@@ -204,10 +221,8 @@ export function buildRedeem(p: RedeemParams): EIP12UnsignedTransaction {
       { tokenId: pool.tokenId, amount: pool.y - tokenOut },
     ])
     .setAdditionalRegisters({ R4: p.poolBox.additionalRegisters.R4 as string });
-  const received = new OutputBuilder(ergOut > 1_000_000n ? ergOut : 1_000_000n, p.user).addTokens({
-    tokenId: pool.tokenId,
-    amount: tokenOut,
-  });
+  const received = new OutputBuilder(ergOut > 1_000_000n ? ergOut : 1_000_000n, p.user);
+  if (tokenOut > 0n) received.addTokens({ tokenId: pool.tokenId, amount: tokenOut }); // a zero amount is not an asset
   return new TransactionBuilder(p.height)
     .from([p.poolBox, ...p.inputs])
     .to([successor, received])
@@ -257,7 +272,7 @@ export function describeT2TPool(box: Box<Amount>): T2TPoolView {
     yId: box.assets[3].tokenId,
     x: BigInt(box.assets[2].amount),
     y: BigInt(box.assets[3].amount),
-    feeNum: BigInt(SConstant.from<number | bigint>(r4).data),
+    feeNum: feeNumOf(BigInt(SConstant.from<number | bigint>(r4).data)),
     value: BigInt(box.value),
   };
 }
@@ -359,9 +374,13 @@ export function buildDepositT2T(p: {
   user: ErgoAddress;
   poolBox: Box<Amount>;
   xIn: bigint;
+  /** the Y side when the visitor typed it (`depositQuoteT2TFromY`): taken as given, as `buildDeposit`'s `tokenIn` */
+  yIn?: bigint;
 }): EIP12UnsignedTransaction {
   const pool = describeT2TPool(p.poolBox);
-  const { yIn, lpOut } = depositQuoteT2T(pool, p.xIn);
+  const yIn = p.yIn ?? depositQuoteT2T(pool, p.xIn).yIn;
+  const supply = lpSupplyT2T(pool);
+  const lpOut = min((p.xIn * supply) / pool.x, (yIn * supply) / pool.y);
   if (lpOut <= 0n) throw new Error("the deposit is too small to earn any LP token");
   const received = new OutputBuilder(1_000_000n, p.user).addTokens({ tokenId: pool.lpTokenId, amount: lpOut });
   return new TransactionBuilder(p.height)
@@ -383,10 +402,12 @@ export function buildRedeemT2T(p: {
   const pool = describeT2TPool(p.poolBox);
   const { xOut, yOut } = redeemQuoteT2T(pool, p.lpIn);
   if (xOut <= 0n && yOut <= 0n) throw new Error("the redemption is too small to return anything");
-  const received = new OutputBuilder(1_000_000n, p.user).addTokens([
-    { tokenId: pool.xId, amount: xOut },
-    { tokenId: pool.yId, amount: yOut },
-  ]);
+  const received = new OutputBuilder(1_000_000n, p.user).addTokens(
+    [
+      { tokenId: pool.xId, amount: xOut },
+      { tokenId: pool.yId, amount: yOut },
+    ].filter((t) => t.amount > 0n), // a zero amount is not an asset
+  );
   return new TransactionBuilder(p.height)
     .from([p.poolBox, ...p.inputs])
     .to([t2tSuccessor(pool, p.poolBox, pool.x - xOut, pool.y - yOut, pool.lpReserved + p.lpIn), received])

@@ -1,7 +1,11 @@
 // @vitest-environment happy-dom
 // Bonds and Escrow tabs: the visitor's own rows first, before the market.
 import { beforeEach, describe, expect, it } from "vitest";
+import { ErgoBox } from "@fleet-sdk/core";
+import { hex } from "@fleet-sdk/crypto";
+import { SByte, SColl, SLong } from "@fleet-sdk/serializer";
 import { describeBond } from "../../src/protocols/sigmafi/bonds";
+import { ESCROW_TREE, describeEscrow } from "../../src/protocols/tokenjay/escrow";
 import { makeWorld } from "./fixtures";
 import { column, connect, el, installFetch, installWallet, loadPage, noWallet, settle, tab, text } from "./harness";
 
@@ -70,6 +74,71 @@ describe("positions", () => {
     const market = el("escrow-list").querySelector("table")!;
     expect(column(market, 0)).toEqual(["0.2 SigUSD"]);
     expect(market.querySelectorAll("button").length).toBe(0);
+  });
+
+  it("Escrow: the take sentence names the seller alone when the fee returns to the seller", async () => {
+    installWallet(w.chain, w.me);
+    await loadPage();
+    await connect();
+    tab("escrow");
+    await settle();
+    el("escrow-mine").querySelector("button")!.click();
+    await settle(100);
+    expect(text("log")).toContain("Pay 0.002 ERG to the seller for 0.1 SigUSD, miner fee 0.001 ERG");
+  });
+
+  it("Escrow: an escrow that names someone else for its fee says who gets what; one whose fee script is empty is refused", async () => {
+    // made elsewhere: a tenth of the price (the contract's 0.001 ERG minimum here) to a third party's tree in R7
+    const me = w.me.address.encode();
+    const mine = w.world.boxes.find((b) => b.ergoTree === ESCROW_TREE && describeEscrow(b).buyer === me)!;
+    const coll = (h: string) => SColl(SByte, hex.decode(h)).toHex();
+    // the same box with other registers is another box: its id is recomputed, as the chain would
+    const patch = (registers: Record<string, string>) => {
+      const e = new ErgoBox(
+        {
+          value: mine.value,
+          ergoTree: mine.ergoTree,
+          creationHeight: mine.creationHeight,
+          assets: mine.assets,
+          additionalRegisters: { ...mine.additionalRegisters, ...registers },
+        },
+        mine.transactionId,
+        mine.index,
+      );
+      const i = w.world.boxes.findIndex((b) => b.ergoTree === ESCROW_TREE && describeEscrow(b).buyer === me);
+      w.world.boxes[i] = {
+        boxId: e.boxId,
+        transactionId: e.transactionId,
+        index: e.index,
+        value: e.value,
+        ergoTree: e.ergoTree,
+        creationHeight: e.creationHeight,
+        assets: e.assets,
+        additionalRegisters: e.additionalRegisters,
+      };
+    };
+    patch({ R6: SLong(100n).toHex(), R7: coll(w.other.address.ergoTree) });
+    installWallet(w.chain, w.me);
+    await loadPage();
+    await connect();
+    tab("escrow");
+    await settle();
+    el("escrow-mine").querySelector("button")!.click();
+    await settle(100);
+    expect(text("log")).toContain(
+      `Pay 0.002 ERG, of which 0.001 ERG goes to the seller and 0.001 ERG to ${w.other.address.encode().slice(0, 8)}… (the fee this escrow names), for 0.1 SigUSD`,
+    );
+    // R7 holding no bytes at all, which make no address: the row still renders, and the take is refused
+    patch({ R6: SLong(100n).toHex(), R7: coll("") });
+    await loadPage();
+    await connect();
+    tab("escrow");
+    await settle();
+    const b = el("escrow-mine").querySelector("button");
+    expect(b?.textContent).toBe("pay and take");
+    b!.click();
+    await settle(100);
+    expect(text("log")).toContain("take failed: Empty array"); // refused at the build: nothing reaches the wallet
   });
 
   it("Escrow: without a wallet the market still lists every open escrow", async () => {

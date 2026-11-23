@@ -23,9 +23,10 @@ export const SIGUSD = byName("SigUSD").id; // 2 decimals
 export const RSBTC = byName("rsBTC").id; // 8 decimals
 export const RSN = byName("RSN").id; // 3 decimals
 export const RSFIRO = byName("rsFIRO").id; // no pool in this world
-export const NFT1 = "a1".repeat(32);
+// the ERG pools carry the NFTs the static list names: the page trades a listed token through that pool only
+export const NFT1 = byName("SigUSD").poolNft;
 export const NFT2 = "a2".repeat(32);
-export const NFT3 = "a3".repeat(32);
+export const NFT3 = byName("RSN").poolNft;
 const LP1 = "b1".repeat(32),
   LP2 = "b2".repeat(32),
   LP3 = "b3".repeat(32);

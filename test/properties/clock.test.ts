@@ -182,9 +182,14 @@ describe("the tranche sale, sell side: the same", () => {
         const due = leg(chain.height, true)!;
         expect(due.size).toEqual(size);
         const ownerErg = owner.balance.nanoergs;
+        const before = describePool(pool.utxos.at(0));
+        const rule = quote(before, "token-to-erg", size.amt); // the pool's rule before the trade
         expect(chain.execute(due.tx, { signers: [] })).toBe(true);
         expect(owner.balance.nanoergs - ownerErg).toBe(size.ownerValue);
-        expect(size.got).toBe(quote(describePool(pool.utxos.at(0)), "token-to-erg", 0n) + size.got); // the quote was taken before the trade
+        expect(size.got).toBe(rule);
+        const after = describePool(pool.utxos.at(0));
+        expect(before.x - after.x).toBe(rule); // what left the pool is the rule, and the slice went in
+        expect(after.y - before.y).toBe(size.amt);
         expect(executor.balance.nanoergs).toBe(1n * ERG + size.payout);
         if (size.last) expect(clock.utxos.length).toBe(0);
         else expect(describeClock(clock.utxos.at(0)).tokens).toBe(tokens - pr.slice);

@@ -3,6 +3,7 @@
 // wallet: a matured SigmaFi bond whose lender is the visitor, whose collateral the page hands to them. The contract
 // path is keyless; the miner fee comes from the visitor's change, so the wallet is asked to sign, once per bond.
 // The same for an expired option the visitor wrote: its reclaim is the writer's key path, asked once per box.
+import { FEE } from "../protocols/machina/orders";
 import { buildLiquidate } from "../protocols/sigmafi/bonds";
 import { buildReclaim } from "../protocols/option/option";
 import { expiredOptionsFor, maturedBondsFor, runUpkeep } from "../upkeep";
@@ -34,6 +35,9 @@ export function mountUpkeep(store: Store) {
       const due = await maturedBondsFor(store.explorer, height, wallet.usedAddresses);
       for (const { box, v } of due) {
         if (asked.has(box.boxId)) continue;
+        // anyone can make a bond box naming the visitor as lender: token collateral outside the static list, in a
+        // box with less ERG than the miner fee, is left to the Bonds tab
+        if (BigInt(box.value) < FEE && !v.collateralTokens.some((t) => store.whitelisted(t.tokenId))) continue;
         asked.add(box.boxId);
         try {
           const assets = [

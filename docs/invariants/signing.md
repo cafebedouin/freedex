@@ -180,7 +180,9 @@ transaction <id>… seen in 20 minutes; build it again to retry` after `POLL_TIM
 - The reduction's context takes the newest header as the pre-header (height H) while the node validates at H + 1,
   the same as Nautilus; a script that becomes true exactly at H + 1 (a bond at its maturity, an option at its
   expiry, a leg at its due height) reduces at H and can reduce to a different proposition than the node checks. The
-  builders refuse one block early for that reason (`clock.md`, `option.md`).
+  clock builder refuses one block early for that reason (`clock.md`); the option's exercise and reclaim guards are
+  exact in wallet heights (`option.md`) and carry no such margin; its buy stops one block before the expiry, for
+  another reason (a buy mined in the last block could never be exercised).
 - `Parameters.default_parameters()` are the genesis defaults, not the live ones (the cost limit, the minimum value
   per byte); a transaction near those limits may reduce here and fail there.
 - The explorer's height can lag or lead the node's; the phone path builds at the explorer's height, the EIP-12 path at

@@ -203,7 +203,8 @@ export function describe(box: Box<Amount>): OrderView {
 
 /** How many tokens a taker can still buy from, or sell into, this order at its price. */
 export function capacity(v: OrderView): bigint {
-  return v.takerAction === "buy" ? v.tokenAmount : v.value / v.price;
+  if (v.takerAction === "buy") return v.tokenAmount;
+  return v.price > 0n ? v.value / v.price : 0n;
 }
 
 function required(x: bigint | undefined, name: string): bigint {

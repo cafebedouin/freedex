@@ -323,7 +323,12 @@ const asBig = (x: unknown) => BigInt(x as bigint | number | string);
 
 export function describePool(box: Box<Amount>): PoolView {
   if (box.ergoTree !== POOL_TREE) throw new Error("not the LithosDex pool tree");
-  if (box.assets.length !== 3 || box.assets[0].tokenId !== POOL_NFT || box.assets[1].tokenId !== LIT)
+  if (
+    box.assets.length !== 3 ||
+    box.assets[0].tokenId !== POOL_NFT ||
+    box.assets[1].tokenId !== LIT ||
+    box.assets[2].tokenId !== PROVISION_TOKEN
+  )
     throw new Error("pool box must hold the pool NFT, LIT and the provision token");
   const fees = reg<bigint[]>(box, "R5").map(asBig);
   const pending = reg<bigint[]>(box, "R6").map(asBig);
@@ -514,7 +519,9 @@ export interface DepositOrderParams extends Common {
 /** A deposit order: amountX + PROVISION_MIN + executor fee + RETURNED, and the LIT (LDOrderTransactions.depositValue). */
 export function buildDepositOrder(p: DepositOrderParams): EIP12UnsignedTransaction {
   const pool = describePool(p.poolBox);
-  if (pool.provisionTokensLeft <= 0n) throw new Error("the pool has no provision tokens left to hand out");
+  // the same bound as the direct deposit: the pool box always keeps one provision token (a pool box is three assets),
+  // so the last one is never handed out and an order placed against it could only be refunded
+  if (pool.provisionTokensLeft <= 1n) throw new Error("the pool has no provision tokens left to hand out");
   if (p.amountX <= 0n || p.amountY <= 0n) throw new Error("both sides of a deposit must be positive");
   if (p.minShares <= 0n) throw new Error("minShares must be positive");
   const t = terms(p);

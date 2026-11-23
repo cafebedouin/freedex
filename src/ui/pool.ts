@@ -92,7 +92,7 @@ export function mountPool(store: Store) {
   function pairSides(): PairSides | undefined {
     if (!pair) return undefined;
     if (pair.kind === "n2t") {
-      const n2t = store.deepestPool(pair.tokenId);
+      const n2t = store.poolFor(pair.tokenId);
       return n2t ? { a: ERG, b: pair.tokenId, n2t } : undefined;
     }
     const nft = pair.nft;
@@ -255,7 +255,7 @@ export function mountPool(store: Store) {
         const [ergIn, tokenIn, lpOut] = depositAmounts(store, { ...ps, n2t: fresh }, lpSideTyped, typed);
         await send(
           store,
-          (height, inputs) => buildDeposit({ height, inputs, user, poolBox: fresh.box, ergIn }),
+          (height, inputs) => buildDeposit({ height, inputs, user, poolBox: fresh.box, ergIn, tokenIn }),
           what(ergIn, tokenIn, lpOut),
         );
       } else {
@@ -263,7 +263,7 @@ export function mountPool(store: Store) {
         const [xIn, yIn, lpOut] = depositAmounts(store, { ...ps, t2t: fresh }, lpSideTyped, typed);
         await send(
           store,
-          (height, inputs) => buildDepositT2T({ height, inputs, user, poolBox: fresh.box, xIn }),
+          (height, inputs) => buildDepositT2T({ height, inputs, user, poolBox: fresh.box, xIn, yIn }),
           what(xIn, yIn, lpOut),
         );
       }

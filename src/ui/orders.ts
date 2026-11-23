@@ -160,6 +160,8 @@ export function mountOrders(store: Store) {
       b.textContent = l.takerAction === "buy" ? "buy" : "sell";
       b.onclick = () => {
         try {
+          if (!store.tokens.has(l.tokenId))
+            throw new Error("this token's decimals could not be read from the explorer; reload and try again");
           const n = parseUnits(amount.value || amount.placeholder, decimals);
           const build =
             l.kind === "babel"
@@ -243,7 +245,7 @@ export function mountOrders(store: Store) {
     try {
       const side = $<HTMLSelectElement>("side").value as OwnerSide;
       const tokenId = $<HTMLInputElement>("token").value.trim().toLowerCase();
-      const t = await store.tokenInfo(tokenId);
+      const t = await store.tokenInfoStrict(tokenId);
       const price = ergPerTokenToPrice($<HTMLInputElement>("price").value, t.decimals);
       const amountText = $<HTMLInputElement>("amount").value;
       const params: { tokenAmount?: bigint; ergAmount?: bigint } =
@@ -255,8 +257,8 @@ export function mountOrders(store: Store) {
       const name = t.name || tokenId.slice(0, 10);
       const what =
         side === "sell-tokens"
-          ? `Place a limit order to sell ${formatUnits(params.tokenAmount!, t.decimals)} ${name} at ${priceToErgPerToken(price, t.decimals)} ERG per token`
-          : `Place a limit order to buy ${name} with ${formatUnits(params.ergAmount!, ERG_DECIMALS)} ERG at ${priceToErgPerToken(price, t.decimals)} ERG per token`;
+          ? `Place a limit order to sell ${formatUnits(params.tokenAmount!, t.decimals)} ${name} at ${priceToErgPerToken(price, t.decimals)} ERG per token, miner fee ${formatUnits(FEE, ERG_DECIMALS)} ERG`
+          : `Place a limit order to buy ${name} with ${formatUnits(params.ergAmount!, ERG_DECIMALS)} ERG at ${priceToErgPerToken(price, t.decimals)} ERG per token, miner fee ${formatUnits(FEE, ERG_DECIMALS)} ERG`;
       await send(
         store,
         (height, inputs) => buildCreate({ height, inputs, owner, side, quoteTokenId: tokenId, price, ...params }),

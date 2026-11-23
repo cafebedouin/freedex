@@ -95,15 +95,16 @@ export function chainUnspent(confirmed: Box<bigint>[], txs: MempoolTx[], ergoTre
 export interface PoolEntry {
   box: Box<bigint>;
   tokenName: string;
-  tokenDecimals: number;
+  /** the listing's figure; undefined when the explorer gave none that is one (0 to 19) */
+  tokenDecimals: number | undefined;
 }
 
 export interface T2TPoolEntry {
   box: Box<bigint>;
   xName: string;
-  xDecimals: number;
+  xDecimals: number | undefined;
   yName: string;
-  yDecimals: number;
+  yDecimals: number | undefined;
 }
 
 /** SHA-256 of the EIP-31 Babel template, the same for every token (src/registry.json). */
@@ -216,7 +217,10 @@ export class Explorer {
 
   async token(id: string): Promise<TokenInfo> {
     const r = await this.#json<{ id: string; name?: string; decimals?: number }>(`/api/v1/tokens/${id}`);
-    return { id: r.id, name: r.name ?? "", decimals: r.decimals ?? 0 };
+    const decimals = r.decimals ?? 0;
+    if (!validDecimals(decimals))
+      throw new Error(`the explorer gave token ${id.slice(0, 10)}… ${String(decimals)} decimals`);
+    return { id: r.id, name: r.name ?? "", decimals };
   }
 
   /** Every unspent box under the E2T limit-order templates (version 1 and 2), newest first, up to `limit` each. */
@@ -249,7 +253,7 @@ export class Explorer {
       .map((b) => ({
         box: toFleetBox(b),
         tokenName: b.assets[2].name ?? "",
-        tokenDecimals: b.assets[2].decimals ?? 0,
+        tokenDecimals: shownDecimals(b.assets[2].decimals),
       }));
   }
 
@@ -259,7 +263,7 @@ export class Explorer {
     const b = r.items.find((x) => x.assets.length === 3 && x.assets[0].tokenId === nft);
     if (!b) throw new Error("pool box not found");
     const box = await this.#poolChain(toFleetBox(b), nft, 3);
-    return { box, tokenName: b.assets[2].name ?? "", tokenDecimals: b.assets[2].decimals ?? 0 };
+    return { box, tokenName: b.assets[2].name ?? "", tokenDecimals: shownDecimals(b.assets[2].decimals) };
   }
 
   /**
@@ -445,7 +449,12 @@ export class Explorer {
   }
 
   txUrl(txId: string): string {
-    const host = this.base.replace(/^https?:\/\/api\./, "https://");
+    // the default backend's pages are on another host (ergoplatform.com/en/transactions/… answers 404); for any
+    // other backend the page is assumed beside its API, without the `api.` label
+    const host =
+      this.base === DEFAULT_EXPLORER
+        ? "https://explorer.ergoplatform.com"
+        : this.base.replace(/^https?:\/\/api\./, "https://");
     return `${host}/en/transactions/${txId}`;
   }
 
@@ -455,6 +464,12 @@ export class Explorer {
     return parseExact(await res.text()) as T;
   }
 }
+
+/** An amount is at most a Long (19 digits): anything else is not a decimals figure, and would scale every amount. */
+export const validDecimals = (d: unknown): d is number =>
+  typeof d === "number" && Number.isInteger(d) && d >= 0 && d <= 19;
+/** A listing's decimals, or undefined where the explorer's figure is not one: never a 0 that reads as a figure. */
+const shownDecimals = (d: unknown) => (validDecimals(d) ? d : undefined);
 
 /**
  * JSON with "value" and "amount" fields read as exact integers. Token amounts reach 2^63 (every ErgoDEX pool's LP
@@ -477,9 +492,9 @@ function t2tEntry(b: ExplorerBox): T2TPoolEntry {
   return {
     box: toFleetBox(b),
     xName: b.assets[2].name ?? "",
-    xDecimals: b.assets[2].decimals ?? 0,
+    xDecimals: shownDecimals(b.assets[2].decimals),
     yName: b.assets[3].name ?? "",
-    yDecimals: b.assets[3].decimals ?? 0,
+    yDecimals: shownDecimals(b.assets[3].decimals),
   };
 }
 

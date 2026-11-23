@@ -2,9 +2,10 @@
 // subscription so a tab re-renders when the wallet or a listing changes. No DOM except the log line.
 import type { SigmaUSDBank } from "@fleet-sdk/ageusd-plugin";
 import type { Box } from "@fleet-sdk/common";
-import { describeT2TPool, t2tSides } from "../protocols/ergodex/amm";
+import { describePool, describeT2TPool, t2tSides } from "../protocols/ergodex/amm";
 import { describeBabel } from "../protocols/babel/babel";
 import { loadBank } from "../protocols/sigmausd/bank";
+import { validDecimals } from "../explorer";
 import type { Explorer, ExplorerStatus, PoolEntry, T2TPoolEntry, TokenInfo } from "../explorer";
 import tokenlist from "../tokenlist.json" with { type: "json" };
 import { describe as describeOrder } from "../protocols/machina/orders";
@@ -14,6 +15,10 @@ import { err, log } from "./dom";
 
 export const ERG = "ERG";
 export const OTHER = "__other__";
+
+/** Said wherever a token off the static list is chosen: its pool is whichever the explorer listed with the most ERG. */
+export const UNPINNED = (name: string) =>
+  `${name} is not on the static list, so no pool is named for it: the page uses the deepest pool the explorer lists, which anyone can outbid with a look-alike pool at a bad ratio. Check the quoted price before signing`;
 
 export type Topic = "wallet" | "pools" | "bank" | "orders" | "explorer";
 
@@ -43,6 +48,8 @@ export class Store {
 
   constructor(explorer: Explorer) {
     this.explorer = explorer;
+    // the static list's names and decimals come first and are never replaced by an explorer's
+    for (const t of tokenlist.tokens) this.tokens.set(t.id, { id: t.id, name: t.name, decimals: t.decimals });
     explorer.onStatus = (s) => {
       this.explorerStatus = s;
       this.notify("explorer");
@@ -97,20 +104,36 @@ export class Store {
     return this.tokens.get(id)?.decimals ?? 0;
   }
 
-  rememberToken(id: string, name: string, decimals: number) {
-    if (!this.tokens.has(id)) this.tokens.set(id, { id, name, decimals });
+  /** A listing's name and decimals for a token not yet known; a decimals figure that is not one is not remembered. */
+  rememberToken(id: string, name: string, decimals: number | undefined) {
+    if (!this.tokens.has(id) && validDecimals(decimals)) this.tokens.set(id, { id, name, decimals });
   }
 
+  /**
+   * Token metadata for display. A failed read answers a nameless token with no decimals and is not remembered, so
+   * the next call asks again; a form that turns typed text into units uses `tokenInfoStrict`.
+   */
   async tokenInfo(id: string): Promise<TokenInfo> {
-    let t = this.tokens.get(id);
-    if (!t) {
-      try {
-        t = await this.explorer.token(id);
-      } catch {
-        t = { id, name: "", decimals: 0 };
-      }
-      this.tokens.set(id, t);
+    try {
+      return await this.tokenInfoStrict(id);
+    } catch {
+      return { id, name: "", decimals: 0 };
     }
+  }
+
+  /** Token metadata, or a refusal: typed amounts are never scaled by decimals the explorer did not give. */
+  async tokenInfoStrict(id: string): Promise<TokenInfo> {
+    const hit = this.tokens.get(id);
+    if (hit) return hit;
+    let t: TokenInfo;
+    try {
+      t = await this.explorer.token(id);
+    } catch (e) {
+      throw new Error(`could not read the decimals of token ${id.slice(0, 10)}… from the explorer (${err(e)})`, {
+        cause: e,
+      });
+    }
+    this.tokens.set(id, t);
     return t;
   }
 
@@ -118,11 +141,27 @@ export class Store {
     return tokenlist.tokens.some((t) => t.id === id);
   }
 
-  /** The deepest live ERG pool for a token id, if the explorer listed one. */
-  deepestPool(tokenId: string): PoolEntry | undefined {
-    return this.state.pools
-      .filter((p) => p.box.assets[2].tokenId === tokenId)
-      .sort((a, b) => (b.box.value > a.box.value ? 1 : -1))[0];
+  /** The pool the static list names for a token (by the pool's NFT), if the token is on the list. */
+  pinnedPoolNft(tokenId: string): string | undefined {
+    return tokenlist.tokens.find((t) => t.id === tokenId)?.poolNft;
+  }
+
+  /**
+   * The live ERG pool for a token id. A token on the static list trades through the pool the list names and no
+   * other: a look-alike pool holding more ERG (anyone can make one, at any ratio) is never chosen for it, and if
+   * the explorer does not list the named pool there is no pool. A token off the list has no named pool, so it gets
+   * the deepest one the explorer listed; `poolIsPinned` says which, and the tabs say so.
+   */
+  poolFor(tokenId: string): PoolEntry | undefined {
+    const nft = this.pinnedPoolNft(tokenId);
+    const held = this.state.pools.filter((p) => p.box.assets[2].tokenId === tokenId);
+    if (nft) return held.find((p) => p.box.assets[0].tokenId === nft);
+    return held.sort((a, b) => (b.box.value > a.box.value ? 1 : -1))[0];
+  }
+
+  /** Whether the token's pool is the one the static list names, rather than the deepest the explorer listed. */
+  poolIsPinned(tokenId: string): boolean {
+    return this.pinnedPoolNft(tokenId) !== undefined;
   }
 
   /** The token-to-token pool holding both tokens with the most of `inId`. */
@@ -138,7 +177,7 @@ export class Store {
   /** Whether any pool, ERG or token-to-token, holds the token. */
   pooled(id: string): boolean {
     return (
-      !!this.deepestPool(id) ||
+      !!this.poolFor(id) ||
       this.state.t2tPools.some((e) => e.box.assets[2].tokenId === id || e.box.assets[3].tokenId === id)
     );
   }
@@ -147,7 +186,19 @@ export class Store {
   async loadPools(): Promise<boolean> {
     const s = this.state;
     try {
-      [s.pools, s.t2tPools] = await Promise.all([this.explorer.pools(500), this.explorer.t2tPools(500)]);
+      const [pools, t2tPools] = await Promise.all([this.explorer.pools(500), this.explorer.t2tPools(500)]);
+      // the explorer lists by template: a box under it that is not the pinned tree, or whose registers do not read,
+      // is dropped here, so no tab meets a pool its describer refuses
+      const reads = (describe: () => unknown) => {
+        try {
+          describe();
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      s.pools = pools.filter((p) => reads(() => describePool(p.box)));
+      s.t2tPools = t2tPools.filter((e) => reads(() => describeT2TPool(e.box)));
       s.pools.sort((a, b) => (b.box.value > a.box.value ? 1 : -1));
       for (const p of s.pools) this.rememberToken(p.box.assets[2].tokenId, p.tokenName, p.tokenDecimals);
       for (const e of s.t2tPools) {

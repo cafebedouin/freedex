@@ -34,14 +34,17 @@ beer. Free to run, free to fork, free of anyone's server, and free of interface 
   every loan, which the page shows and cannot remove; the contract's 0.4% "interface fee" is paid to the lender's own
   address here, so it returns to them. The request form comes first, then your own requests and bonds, then the market, collapsed.
 - **Escrow**: a token sale to one named buyer at an ERG price on TokenJay's deployed escrow contract. The contract
-  demands a small fee box, which the page pays to the seller, so a sale costs the miner fee only. Your own escrows
-  first, then every other open one on the contract.
+  demands a small fee box, which the page pays to the seller, so a sale costs the miner fee and the 0.001 ERG the
+  escrow box is made with (it leaves with the tokens, as the buyer's box). An escrow made elsewhere can name another
+  fee and another recipient; the page says so before the buyer pays. Your own escrows first, then every other open
+  one on the contract.
 - **Programs**: clocked boxes, this project's own contracts (`contracts/Clock.es` and `contracts/ClockSell.es`,
   chartered as skunkyard SK-064). **Buy**: lock an ERG budget to be bought in slices, one every N blocks, from the
-  token's deepest ErgoDEX pool, the tokens to your address (dollar-cost averaging with no custodian and no key but
+  token's ErgoDEX pool, the tokens to your address (dollar-cost averaging with no custodian and no key but
   yours). **Sell**: lock a token amount to be sold in slices into the same pool, the ERG to your address (a tranche
   sale). Anyone may run a leg once its interval has passed, for the executor fee you set (the page's own upkeep and
-  the Node runner do); each leg must deliver at least the pool's own rule for the slice, less your tolerance, and
+  the Node runner do); each leg must deliver at least the pool's own rule for the slice, less your tolerance (which whoever runs the
+  leg may keep, on top of the executor fee, so set it as a cost you accept, not as slack), and
   an optional price cap (buy) or floor (sell) makes the program wait while the pool is dearer or cheaper. What the
   box locks beyond its legs differs by side: a buy program holds no storage-rent reserve, because a rent claim on
   an ERG box left for four years takes its fee from the budget and leaves a smaller program; a sell program holds
@@ -83,7 +86,12 @@ beer. Free to run, free to fork, free of anyone's server, and free of interface 
   reclaim the same way, once per box.
 
 The swap and pool token lists are a static whitelist of tokens whose deepest pool held 100 ERG or more when the list
-was generated (`src/tokenlist.json`, `npm run tokens` to refresh), plus an "other token" entry for any token id.
+was generated (`src/tokenlist.json`, `npm run tokens` to refresh), plus an "other token" entry for any token id. The
+list names that pool by its NFT, and a listed token trades through that pool and no other (swap, deposit, a new
+program): anyone can make a look-alike pool with more ERG at any ratio, and it is never chosen. A token off the list
+has no named pool, so the page uses the deepest one the explorer lists and says so. A new program must carry a price
+cap (buy) or floor (sell): a leg is judged against the pool's reserves at that moment and anyone may run it, so
+without a bound whoever moves the pool first sets the leg's price.
 
 The page reads from a public explorer, builds transactions in your browser with [Fleet](https://fleet-sdk.github.io/docs/),
 and hands them to an EIP-12 wallet ([Nautilus](https://github.com/nautls/nautilus-wallet), SAFEW) to sign and submit.
@@ -105,8 +113,8 @@ and spent every few blocks by a bot, and when two spends of it clash a node keep
 0.001 the page's transaction lost that tie. The
 other column describes the proxy-order design (an order box executed by an off-chain bot), not any one site's
 numbers. Where a protocol's own contract carries a fee (SigmaFi's 0.5% to its developer, the SigmaUSD bank's 2%),
-the page shows it; it adds none of its own anywhere. A program's executor fee is the owner's choice, paid per leg
-to whoever runs it; the page adds none of its own there either.
+the page shows it; it adds none of its own anywhere. A program's executor fee is the owner's choice above 0.0011 ERG (a leg's
+miner fee and your output box come out of it), paid per leg to whoever runs it; the page adds none of its own there either.
 
 ## Use it
 
@@ -206,10 +214,9 @@ pre-check, the test that proves each refusal, and the limits: [pools](docs/invar
   built while the box is in the mempool is still a block or two early: the clock starts at the first block the box
   can be mined in, not the block it lands in.
 - Options: the strike is an integer in nanoERG per smallest token unit, as a limit order's price is; the page shows
-  ERG per token and refuses a strike it would have to round. The expiry is a block height; a buy or exercise is
-  built only while the wallet's height is below it (the node checks the next block), a reclaim once it has reached
-  it. A premium below 0.0001 ERG cannot be paid in a box. A call box holds one rent fee for its bytes (about 0.56
-  ERG for 450 bytes) because a token box that cannot pay rent is consumed whole; the expiry must be within one rent
+  ERG per token and refuses a strike it would have to round. The expiry is a block height; an exercise is built only while the wallet's height is below it (the node checks the next block), a buy only while it is two or more below (a buy mined in the last block could never be exercised), a reclaim once it has reached
+  it. A premium below 0.0001 ERG cannot be paid in a box. A call box holds one rent fee for its bytes (about 0.71
+  ERG for 569 bytes, sized as sold) because a token box that cannot pay rent is consumed whole; the expiry must be within one rent
   period (1,051,200 blocks).
 - A deposit needs tokens at the pool's ratio; the page computes the token amount from the ERG amount and tells you
   if the wallet is short before anything is signed.
@@ -277,7 +284,7 @@ reports go through `SECURITY.md`.
 
 Two independent reviews found a stored XSS (token names from the chain reached `innerHTML`) and a slippage guard
 that could not fire (the minimum was derived from the same pool it was checked against). Both are fixed: every
-chain-sourced string is now a text node, a Content-Security-Policy header allows no external script, and the
+chain-sourced string is now a text node, a Content-Security-Policy (a `meta` element in `index.html`) allows no external script, and the
 swap's minimum is the one from the quote the user saw, so a pool that moved past it refuses to build. Also from the
 reviews: explorer failover with timeouts and a short listing cache, a runtime explorer choice in the header, pinned
 template hashes, tests for units, sizing against brute force, and the keyless id, and a pull-request CI trigger.

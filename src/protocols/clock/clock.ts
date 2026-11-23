@@ -23,7 +23,7 @@ import {
   SSigmaProp,
   estimateBoxSize,
 } from "@fleet-sdk/serializer";
-import { POOL_MIN_VALUE, POOL_TREE, describePool, quote, type PoolView } from "../ergodex/amm.ts";
+import { POOL_MIN_VALUE, POOL_TREE, describePool, fitsPool, quote, type PoolView } from "../ergodex/amm.ts";
 import { hashOf, treeOf } from "../../registry.ts";
 import { FEE } from "../machina/orders.ts";
 
@@ -78,6 +78,14 @@ export interface ClockView {
   last: boolean;
 }
 
+/** A register's Long as a number for display and height arithmetic: past 2^53 it is held at the largest exact integer, never rounded. */
+const safeNum = (n: bigint) =>
+  n > BigInt(Number.MAX_SAFE_INTEGER)
+    ? Number.MAX_SAFE_INTEGER
+    : n < -BigInt(Number.MAX_SAFE_INTEGER)
+      ? -Number.MAX_SAFE_INTEGER
+      : Number(n);
+
 const hexOf = (bytes: Uint8Array) => bytes.reduce((s, b) => s + b.toString(16).padStart(2, "0"), "");
 
 export function describeClock(box: Box<Amount>): ClockView {
@@ -89,6 +97,7 @@ export function describeClock(box: Box<Amount>): ClockView {
   const params = SConstant.from<bigint[]>(r.R7).data.map(BigInt);
   if (params.length !== 6) throw new Error("clocked box R7 must hold six parameters");
   const [slice, interval, toleranceBps, executorFee, price, rentReserve] = params;
+  if (slice <= 0n) throw new Error("clocked box has no slice");
   const value = BigInt(box.value);
   const tokenId = hexOf(SConstant.from<Uint8Array>(r.R5).data);
   let legsLeft: number;
@@ -99,12 +108,12 @@ export function describeClock(box: Box<Amount>): ClockView {
     last = budgetAfter < slice + executorFee;
     const perLeg = slice + executorFee;
     const n = perLeg > 0n ? (value - rentReserve) / perLeg : 0n;
-    legsLeft = value <= executorFee ? 0 : n >= 1n ? Number(n) : 1;
+    legsLeft = value <= executorFee ? 0 : n >= 1n ? safeNum(n) : 1;
   } else {
     if (box.assets[0]?.tokenId !== tokenId) throw new Error("sell program does not hold its token first");
     tokens = BigInt(box.assets[0].amount);
     last = tokens - slice < slice;
-    legsLeft = tokens <= 0n ? 0 : last ? 1 : Number(tokens / slice);
+    legsLeft = tokens <= 0n ? 0 : last ? 1 : safeNum(tokens / slice);
   }
   return {
     side,
@@ -122,7 +131,7 @@ export function describeClock(box: Box<Amount>): ClockView {
     value,
     tokens,
     creationHeight: box.creationHeight,
-    dueAt: box.creationHeight + Number(interval),
+    dueAt: safeNum(BigInt(box.creationHeight) + interval),
     legsLeft,
     last,
   };
@@ -351,8 +360,10 @@ export function buildLeg(
   const pool = describePool(p.poolBox);
   const clock = describeClock(p.clockBox);
   const size = sizeLeg(pool, clock);
-  const due = p.height - clock.creationHeight >= Number(clock.interval);
-  if (!force && (!due || !size.priceOk || size.payout <= 0n || size.got <= 0n)) return undefined;
+  const due = BigInt(p.height - clock.creationHeight) >= clock.interval;
+  // an input the pool script cannot evaluate (its fee product overflows a Long) is a leg no one can run
+  if (!force && (!due || !size.priceOk || size.payout <= 0n || size.got <= 0n || !fitsPool(pool, size.amt)))
+    return undefined;
   const sell = clock.side === "sell";
   if (!sell && size.got >= pool.y) throw new Error("the leg would empty the pool");
   if (sell && pool.x - size.got <= POOL_MIN_VALUE) throw new Error("the leg would take the pool to its minimum ERG");

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The Swap tab: route resolution, the quote rows with the bank beside the pool, and the stale-quote refusal.
 import { beforeEach, describe, expect, it } from "vitest";
-import { makeWorld, RSBTC, RSFIRO, RSN, SIGUSD } from "./fixtures";
+import { makeWorld, NFT1, RSBTC, RSFIRO, RSN, SIGUSD } from "./fixtures";
 import {
   choose,
   connect,
@@ -78,5 +78,41 @@ describe("Swap tab", () => {
     go.click();
     await settle();
     expect(text("log")).toContain("swap failed: the quote is stale; type the amount again");
+  });
+
+  it("a slippage of 100% or more shows no minimum and leaves nothing to sign", async () => {
+    installWallet(w.chain, w.me);
+    await loadPage();
+    await connect();
+    type("swap-in", "1");
+    expect(el<HTMLButtonElement>("swap-go").disabled).toBe(false);
+    for (const pct of ["100", "250"]) {
+      type("slippage", pct);
+      const r = rows("swap-quote");
+      expect(r["Slippage"]).toBe("slippage is a percentage from 0 to under 100");
+      expect(r["Minimum after slippage"]).toBeUndefined();
+      expect(el<HTMLButtonElement>("swap-go").disabled).toBe(true);
+    }
+    type("slippage", "99.99");
+    expect(rows("swap-quote")["Minimum after slippage"]).toBe("0.01"); // one unit of the 1992 quoted
+  });
+
+  it("a deeper look-alike pool for a listed token is not the route; the listed pool is", async () => {
+    // same script, same token, ten times the ERG, a ratio twenty times worse, an NFT the static list does not name
+    const real = w.world.boxes.find((b) => b.assets[0]?.tokenId === NFT1)!;
+    w.world.boxes.push({
+      ...real,
+      boxId: "ee".repeat(32),
+      value: real.value * 10n,
+      assets: [
+        { tokenId: "ef".repeat(32), amount: 1n },
+        real.assets[1],
+        { ...real.assets[2], amount: real.assets[2].amount / 2n },
+      ],
+    });
+    await loadPage();
+    expect(text("swap-route")).toBe("ERG pool, 1000 ERG deep");
+    type("swap-in", "1");
+    expect(rows("swap-quote")["Pool price"]).toBe("0.05 ERG per SigUSD");
   });
 });

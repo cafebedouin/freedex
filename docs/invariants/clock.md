@@ -19,10 +19,10 @@ The mock chain evaluates a transaction at `HEIGHT = chain.height + 1`, as a node
    `clocked box R7 must hold six parameters`, `sell program does not hold its token first` (`clock.ts:86-104`).
 2. Everything is read from the box: owner (R4), token (R5), pool NFT (R6), `(slice, interval, toleranceBps,
 executorFee, price, rentReserve)` (R7), value, tokens, `creationHeight`. `dueAt = creationHeight + interval`.
-3. Buy: `last = value - rentReserve - slice - executorFee < slice + executorFee`, the script's `budgetAfter < slice
-   - executorFee` (`Clock.es:60-61`); `legsLeft = floor((value - rentReserve) / (slice + executorFee))`, at least 1
-while `value > executorFee`. Sell: `last = tokens - slice < slice` (`ClockSell.es:55`); `legsLeft =
-     floor(tokens / slice)`, 1 when `last`.
+3. Buy: `last = value - rentReserve - slice - executorFee < slice + executorFee`, the script's
+   `budgetAfter < slice + executorFee` (`Clock.es:60-61`); `legsLeft = floor((value - rentReserve) / (slice + executorFee))`, at least 1
+   while `value > executorFee`. Sell: `last = tokens - slice < slice` (`ClockSell.es:55`); `legsLeft =
+  floor(tokens / slice)`, 1 when `last`.
 4. Nothing: a describer. A box under either tree with a malformed R7 (made by another tool) is skipped by the
    listings and the upkeep job (`src/ui/programs.ts`, `src/upkeep.ts` `clockLegs`, the `try` around it).
 5. Covered by the `create` helper's assertions on every case (`clock.test.ts:98-116`, `407-432`).
@@ -38,8 +38,11 @@ the owner's output (1100000 nanoERG), or no one can run a leg`. Then `slice must
 2. User: slice, legs (the form takes an amount and derives `legs = amount / slice`, refusing a remainder with `the
 amount must be a whole number of slices`, `src/ui/programs.ts`), interval, tolerance (percent with two
    decimals to basis points), cap (`unitPrice`, `programs.ts:68`: an integer in nanoERG per smallest unit or `the cap
-must be a whole number of nanoERG per smallest unit`), executor fee. Chain: the deepest ERG pool for the token
-   (`store.deepestPool`), re-read by NFT right before the build (`programs.ts:266`); its NFT is pinned in R6. Without
+must be a whole number of nanoERG per smallest unit`), executor fee. The form refuses a blank cap or floor
+   (`requireBound`): the contract reads 0 as no bound, and without one a leg accepts whatever the pool's reserves
+   say when it runs. Chain: the token's ERG pool (`store.poolFor`: the pool the static list names by NFT for a
+   listed token and no other, the deepest listed pool for a token off the list, with a "pool" row saying so),
+   re-read by NFT right before the build (`programs.ts:266`); its NFT is pinned in R6. Without
    a wallet the quote sizes the box with the curve's generator as the owner (`GENERATOR`, `programs.ts:34`, 92); it
    is never an output.
 3. `value = legs x (slice + executorFee)`, exactly; `rentReserve = 0`. `bytes` from `estimateBoxSize` with

@@ -4,7 +4,7 @@
 import type { Amount, Box, EIP12UnsignedTransaction } from "@fleet-sdk/common";
 import { ErgoAddress, ErgoUnsignedInput, OutputBuilder, TransactionBuilder } from "@fleet-sdk/core";
 import { SByte, SColl, SConstant, SInt } from "@fleet-sdk/serializer";
-import { POOL_TREE, describePool, type PoolView } from "../ergodex/amm.ts";
+import { POOL_TREE, describePool, fitsPool, type PoolView } from "../ergodex/amm.ts";
 import { contract, fillTemplate, hashOf } from "../../registry.ts";
 import { FEE } from "../machina/orders.ts";
 
@@ -97,7 +97,7 @@ export function sizeBabelTake(pool: PoolView, babel: BabelView, fee = FEE): Babe
   const y = bmin(t * babel.bid, cap);
   const dx = cost(t);
   const payout = y - dx - fee;
-  if (payout <= 0n) return undefined;
+  if (payout <= 0n || !fitsPool(pool, dx)) return undefined;
   return { t, dx, y, payout };
 }
 

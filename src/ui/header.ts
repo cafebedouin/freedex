@@ -5,6 +5,22 @@ import type { Store } from "./store";
 
 const host = (base: string) => base.replace(/^https:\/\//, "");
 
+/**
+ * The typed explorer as a bare https origin, or undefined. `https://known.host@other.host` and
+ * `https://other.host#known.host` are URLs whose host is not the one they show first, so anything but scheme, host
+ * and port is refused, and what is stored is the parsed origin, not the text.
+ */
+export function explorerOrigin(typed: string): string | undefined {
+  let u: URL;
+  try {
+    u = new URL(typed.trim());
+  } catch {
+    return undefined;
+  }
+  if (u.protocol !== "https:" || u.username || u.password || u.search || u.hash || u.pathname !== "/") return undefined;
+  return /[@#?\s]/.test(typed.trim()) ? undefined : u.origin;
+}
+
 export function mountHeader(store: Store) {
   const explorer = store.explorer;
   const status = $<HTMLSpanElement>("explorer-status");
@@ -25,17 +41,21 @@ export function mountHeader(store: Store) {
   for (const b of EXPLORERS) sel.append(option(host(b), b));
   const stored = storedExplorer();
   if (stored && !EXPLORERS.includes(stored)) sel.append(option(host(stored), stored));
+  // a backend set at build time (VITE_EXPLORER) is neither: list it, so the select says what the page reads from
+  if (explorer.base !== stored && !EXPLORERS.includes(explorer.base))
+    sel.append(option(host(explorer.base), explorer.base));
   sel.append(option("other…", "__other__"));
   sel.value = explorer.base;
   sel.onchange = () => {
     let base = sel.value;
     if (base === "__other__") {
       const typed = window.prompt("Explorer API base URL (an Ergo explorer backend with /api/v1)", "https://");
-      if (!typed || !/^https:\/\/[^\s/]+$/.test(typed.trim())) {
+      const origin = typed ? explorerOrigin(typed) : undefined;
+      if (!origin) {
         sel.value = explorer.base;
         return;
       }
-      base = typed.trim();
+      base = origin;
     }
     storeExplorer(base === EXPLORERS[0] ? undefined : base);
     location.reload();
